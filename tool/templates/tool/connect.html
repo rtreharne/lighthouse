@@ -1,0 +1,26 @@
+{% extends "tool/base.html" %}
+{% block top %}<span class="who">{{ request.staff.name }}</span>{% endblock %}
+{% block content %}
+  <h1>Connect to Canvas</h1>
+  <p class="muted">Lighthouse reads this course from Canvas as you, so it sees only what you can see. It reads and never changes anything, and keeps nothing it reads.</p>
+  <p class="muted">Authorise once. Canvas opens in a new tab; approve Lighthouse there, then come back here.</p>
+  <p><a class="button" href="{{ start_url }}" target="_blank" rel="opener" id="authorise">Authorise</a></p>
+  <p class="muted small" id="waiting" hidden>Waiting for you to approve Lighthouse in the other tab…</p>
+{% endblock %}
+{% block scripts %}
+<script>
+  (function () {
+    var waiting = document.getElementById("waiting"), timer = null;
+    document.getElementById("authorise").addEventListener("click", function () {
+      waiting.hidden = false;
+      if (timer) return;
+      timer = setInterval(function () {
+        fetch("{{ status_url }}", { credentials: "same-origin" })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d.connected) { clearInterval(timer); location.reload(); } })
+          .catch(function () {});
+      }, 2000);
+    });
+  })();
+</script>
+{% endblock %}

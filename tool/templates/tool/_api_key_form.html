@@ -1,0 +1,14 @@
+<form method="post" action="{% url 'settings' request.platform.pk %}" class="form">
+  {% csrf_token %}
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  {% for field in form %}
+  <p class="field">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+    {{ field }}
+    {% if field.name == "secret" and request.platform.api_client_secret_encrypted %}<span class="muted small">A secret is stored. Leave blank to keep it.</span>{% endif %}
+    {% for e in field.errors %}<span class="problem">{{ e }}</span>{% endfor %}
+  </p>
+  {% endfor %}
+  {% for e in form.non_field_errors %}<p class="problem">{{ e }}</p>{% endfor %}
+  <p><button type="submit" class="button">Save</button></p>
+</form>

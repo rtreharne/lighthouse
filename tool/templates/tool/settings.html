@@ -1,0 +1,10 @@
+{% extends "tool/base.html" %}
+{% block top %}<span class="who">{{ request.staff.name }}</span>{% endblock %}
+{% block content %}
+  <p class="eyebrow">Settings</p>
+  <h1>Canvas API key</h1>
+  {% if saved %}<p class="notice">Saved.{% if request.platform.api_ready %} Staff can now authorise Lighthouse.{% endif %}</p>{% endif %}
+  {% include "tool/_api_key_help.html" %}
+  {% include "tool/_api_key_form.html" %}
+  {% if next %}<p><a href="{{ next }}">Back</a></p>{% endif %}
+{% endblock %}

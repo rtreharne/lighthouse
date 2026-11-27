@@ -1,0 +1,6 @@
+{% extends "tool/base.html" %}
+{% block content %}
+  <h1>Connected</h1>
+  <p class="muted">Lighthouse can now read Canvas as {{ token.name|default:"you" }}. Close this tab and go back to Canvas; Lighthouse will carry on there.</p>
+  <p><button class="button" type="button" onclick="window.close()">Close this tab</button></p>
+{% endblock %}

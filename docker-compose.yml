@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: lighthouse
+      POSTGRES_USER: lighthouse
+      POSTGRES_PASSWORD: lighthouse
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lighthouse"]
+      interval: 3s
+      retries: 10
+
+  web:
+    build: .
+    image: lighthouse
+    # Run as your user so generated files (LTI keys) aren't owned by root.
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      # Local only; the tunnel on this machine can still reach it.
+      - "127.0.0.1:8016:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://lighthouse:lighthouse@db:5432/lighthouse
+      DEBUG: ${DEBUG:-true}
+      COOKIES_SECURE: ${COOKIES_SECURE:-false}
+      LTI_KEY_DIR: /app/lti_keys
+      HOME: /tmp
+    # Local development: live code, auto-reload.
+    command: sh -c "python manage.py migrate --noinput && python manage.py generate_lti_keys && python manage.py runserver 0.0.0.0:8000"
+    volumes:
+      - .:/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

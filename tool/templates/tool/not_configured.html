@@ -1,0 +1,12 @@
+{% extends "tool/base.html" %}
+{% block top %}<span class="who">{{ request.staff.name }}</span>{% endblock %}
+{% block content %}
+  <h1>Not connected to Canvas yet</h1>
+  {% if request.staff.admin %}
+    <p class="muted">Lighthouse is installed, but it needs a Canvas API key before anyone can use it. As a Canvas administrator, you can add it here.</p>
+    {% include "tool/_api_key_help.html" %}
+    {% include "tool/_api_key_form.html" %}
+  {% else %}
+    <p class="muted">Lighthouse is installed, but this Canvas's API key hasn't been added yet, so it can't read anything. Ask your Canvas administrator to open Lighthouse and finish setting it up.</p>
+  {% endif %}
+{% endblock %}

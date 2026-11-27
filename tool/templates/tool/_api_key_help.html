@@ -1,0 +1,7 @@
+<p class="muted">Lighthouse reads Canvas through an API Developer Key with enforced scopes. In Canvas: <strong>Admin → Developer Keys → + Developer Key → + API Key</strong>.</p>
+<dl class="facts">
+  <dt>Redirect URI</dt><dd><code>{{ request.scheme }}://{{ request.get_host }}{% url 'oauth_callback' %}</code></dd>
+  <dt>Enforce scopes</dt><dd>On, with only these:</dd>
+</dl>
+<ul class="scopes">{% for scope in scopes %}<li><code>{{ scope }}</code></li>{% endfor %}</ul>
+<p class="muted">Save the key and turn it <strong>On</strong>, then enter its client ID (under Details) and secret (Show Key) below. The secret is stored encrypted and never shown again.</p>

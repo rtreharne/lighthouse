@@ -1,0 +1,25 @@
+{% extends "tool/base.html" %}
+{% block content %}
+{% if platform %}
+  <h1>Lighthouse is registered</h1>
+  <p class="muted">Registered with {{ platform.name }}. Continue to review the key in Canvas and turn it on.</p>
+  <p class="muted">Then create a Canvas API Developer Key with enforced scopes, and enter its client ID and secret for this platform in Lighthouse's admin.</p>
+  <p><button class="button" type="button" id="finish">Continue</button></p>
+{% elif problem %}
+  <h1>Registration didn't complete</h1>
+  <p class="muted">{{ problem }}</p>
+{% else %}
+  <h1>Register Lighthouse</h1>
+  <p class="muted">This is Lighthouse's LTI 1.3 registration URL. In Canvas, go to Admin → Developer Keys → + Developer Key → + LTI Registration, and enter:</p>
+  <p><code>{{ url }}</code></p>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if platform %}
+<script>
+  document.getElementById("finish").addEventListener("click", function () {
+    (window.opener || window.parent).postMessage({ subject: "org.imsglobal.lti.close" }, "*");
+  });
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,27 @@
+{% load static %}<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lighthouse</title>
+<meta name="description" content="Lighthouse: an LTI 1.3 tool for Canvas, Moodle and other learning platforms.">
+<link rel="icon" href="{% static 'tool/icon.svg' %}" type="image/svg+xml">
+<link rel="preload" href="{% static 'tool/fonts/cormorant-garamond-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{% static 'tool/lighthouse.webp' %}" as="image">
+<link rel="stylesheet" href="{% static 'tool/lighthouse.css' %}">
+</head>
+<body>
+
+<main class="hero">
+  <img class="sketch" src="{% static 'tool/lighthouse.webp' %}" width="1000" height="1237" alt="A black and white sketch of a lighthouse, waves breaking around its base in a storm.">
+  <h1 class="wordmark" aria-label="Lighthouse"><span aria-hidden="true">{% for letter in "LIGHTHOUSE" %}<span style="--i: {{ forloop.counter0 }}">{{ letter }}</span>{% endfor %}</span></h1>
+  <hr class="rule">
+</main>
+
+<footer class="foot">
+  <span class="mark">LIGHTHOUSE</span>
+  <span>&copy; {% now "Y" %}</span>
+</footer>
+
+</body>
+</html>

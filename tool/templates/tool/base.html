@@ -1,0 +1,17 @@
+{% load static %}<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% block title %}Lighthouse{% endblock %}</title>
+<link rel="icon" href="{% static 'tool/icon.svg' %}" type="image/svg+xml">
+<link rel="stylesheet" href="{% static 'tool/lighthouse.css' %}">
+</head>
+<body class="app">
+<div class="page">
+  <header class="top"><span class="mark">LIGHTHOUSE</span><span class="top-right">{% block top %}{% endblock %}{% if request.staff.admin and request.platform %} <a class="settings-link" href="{% url 'settings' request.platform.pk %}?next={{ request.path|urlencode }}">Settings</a>{% endif %}</span></header>
+  {% block content %}{% endblock %}
+</div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

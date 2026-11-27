@@ -1,0 +1,19 @@
+{% extends "tool/base.html" %}
+{% block top %}<span class="who">{{ request.staff.name }}</span>{% endblock %}
+{% block content %}
+  <p class="eyebrow">{{ kind }}</p>
+  <h1>{% if account_id %}Account {{ account_id }}{% elif canvas_assignment %}{{ canvas_assignment.name }}{% elif canvas_course %}{{ canvas_course.name }}{% else %}{{ request.course_title|default:'Untitled course' }}{% endif %}</h1>
+  <dl class="facts">
+    <dt>Canvas</dt><dd>{{ request.platform.canvas_url|default:request.platform.name }}</dd>
+    {% if course_id %}<dt>Course</dt><dd>{% if canvas_course.course_code %}{{ canvas_course.course_code }} · {% elif request.course_title %}{{ request.course_title }} · {% endif %}ID {{ course_id }}</dd>{% endif %}
+    {% if assignment_id %}<dt>Assignment</dt><dd>ID {{ assignment_id }}{% if canvas_assignment.points_possible is not None %} · {{ canvas_assignment.points_possible }} points{% endif %}</dd>{% endif %}
+    {% if account_id %}<dt>Account</dt><dd>{{ account_id }}</dd>{% endif %}
+    <dt>Read as</dt><dd>{{ request.staff.name }} (Canvas user {{ request.staff.user }})</dd>
+  </dl>
+  <p class="muted">Connected to Canvas. Assignments, submissions, rubrics, comments and groups come next.</p>
+  {% if assignment_id %}<p><a href="{% url 'course' request.platform.pk course_id %}">Back to the course</a></p>{% endif %}
+  <form method="post" action="{% url 'disconnect' request.platform.pk %}" class="disconnect">
+    {% csrf_token %}<input type="hidden" name="next" value="{{ request.path }}">
+    <button type="submit" class="link">Disconnect Lighthouse from your Canvas account</button>
+  </form>
+{% endblock %}
