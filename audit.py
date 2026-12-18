@@ -21,6 +21,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -267,6 +268,10 @@ COURSES = {"list": [], "updated": 0, "version": 0, "refreshing": False,
            "manual": False,       # the current refresh was asked for (look up accounts again too)
            "admin": [], "admin_for": "",   # courses found in those accounts, and the limit they were found for
            "finding": False, "note": ""}   # a search of the accounts is running, and where it has got to
+STUDENTS_FILE = DATA / "students.json"
+STUDENTS = {"courses": {}, "updated": 0, "version": 0, "reading": False, "note": "", "by_id": {}}
+STUDENT_MAX_SCROLLS = 60          # People page scrolls per course (50 people each)
+STUDENTS_MAX_AGE = 24 * 3600      # a course read more recently than this is not read again
 ADMIN_MAX_PAGES = 100             # admin search pages read per account and search word (15 courses a page)
 
 
@@ -457,6 +462,180 @@ def courses_payload():
     if scope["codes"] or scope["terms"]:
         p["list"] = [c for c in p["list"] if in_scope(c, scope)]
     return p
+
+
+RE_NINE = re.compile(r"(?<!\d)\d{9}(?!\d)")
+JS_PEOPLE_ROWS = """() => [...document.querySelectorAll('#content tbody tr')].map(tr => {
+  const c = [...tr.children].map(td => td.innerText.replace(/\\s+/g, ' ').trim());
+  const a = [...tr.querySelectorAll('a')].find(x => /\\/users\\/\\d+$/.test(x.getAttribute('href') || ''));
+  return {id: a ? a.getAttribute('href').split('/').pop() : '', name: c[1] || '', login: c[2] || '',
+          sis: c[3] || '', section: c[4] || '', role: c[5] || ''};
+})"""
+
+
+def student_rows(rows):
+    """[{id, name, sis, number, section}] for the students among the rows of a People page.
+    number is the 9-digit part of the SIS user ID (else of the login ID); '' if there is none."""
+    out, seen = [], set()
+    for r in rows:
+        if not r.get("id") or r["id"] in seen or "student" not in (r.get("role") or "").lower():
+            continue
+        seen.add(r["id"])
+        m = RE_NINE.search(r.get("sis") or "") or RE_NINE.search(r.get("login") or "")
+        out.append({"id": r["id"], "name": " ".join((r.get("name") or "").split()),
+                    "sis": r.get("sis") or "", "number": m.group(0) if m else "",
+                    "section": r.get("section") or ""})
+    return out
+
+
+def build_index(courses):
+    """{canvas user id: {name, sis, number, courses: [course id, ...]}} from {course id: [student, ...]}."""
+    idx = {}
+    for cid, studs in courses.items():
+        for st in studs:
+            e = idx.setdefault(st["id"], {"id": st["id"], "name": st["name"], "sis": st["sis"],
+                                          "number": st["number"], "courses": []})
+            e["number"] = e["number"] or st["number"]
+            e["courses"].append(cid)
+    return idx
+
+
+def find_students(index, query, limit=30):
+    """Students whose number contains the digits typed, or whose name contains every word typed."""
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    digits = q.replace(" ", "")
+    words = q.split()
+    hits = []
+    for e in index.values():
+        if digits.isdigit():
+            if digits in e["number"]:
+                hits.append((0 if e["number"].startswith(digits) else 1, e["name"].lower(), e))
+        elif all(w in e["name"].lower() for w in words):
+            first = e["name"].lower().startswith(words[0])
+            hits.append((0 if first else 1, e["name"].lower(), e))
+    hits.sort(key=lambda h: h[:2])
+    return [h[2] for h in hits[:limit]]
+
+
+def students_payload(query=""):
+    """What the Students tab shows: matches for the query, and how much has been read so far."""
+    with LOCK:
+        index, n_courses = STUDENTS["by_id"], len(STUDENTS["courses"])
+        p = {"people": len(index), "read_courses": n_courses, "updated": STUDENTS["updated"],
+             "reading": STUDENTS["reading"], "note": STUDENTS["note"], "version": STUDENTS["version"]}
+        hits = find_students(index, query)
+    p["hits"] = [{"id": e["id"], "name": e["name"], "number": e["number"], "courses": len(e["courses"])} for e in hits]
+    return p
+
+
+def student_detail(sid):
+    """One student: their courses (in the limit) and every override that names them in the last sweep."""
+    sid = str(sid)
+    with LOCK:
+        e = STUDENTS["by_id"].get(sid)
+        known = {c["id"]: c for c in COURSES["list"] + COURSES["admin"]}
+        sections = {cid: next((s["section"] for s in v["students"] if s["id"] == sid), "")
+                    for cid, v in STUDENTS["courses"].items() if cid in (e or {}).get("courses", [])}
+    if not e:
+        return None
+    courses = [{"id": cid, "name": known.get(cid, {}).get("name", f"Course {cid}"),
+                "term": known.get(cid, {}).get("term", ""), "section": sections.get(cid, "")}
+               for cid in e["courses"]]
+    extensions, swept = [], RESULTS.exists()
+    if swept:
+        with RESULTS.open(newline="", encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r["student_canvas_id"] == sid:
+                    extensions.append({k: r[k] for k in ("course_name", "assignment_title", "base_due", "due",
+                                                          "due_days", "lock_days", "shared_with", "is_extension")})
+    return {"id": sid, "name": e["name"], "number": e["number"], "sis": e["sis"], "courses": courses,
+            "extensions": extensions, "swept": swept}
+
+
+def load_students():
+    try:
+        d = json.loads(STUDENTS_FILE.read_text(encoding="utf-8"))
+        with LOCK:
+            STUDENTS.update(courses=d["courses"], updated=d["updated"],
+                            by_id=build_index({c: v["students"] for c, v in d["courses"].items()}),
+                            version=int(time.time()))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+
+
+def save_students():
+    with LOCK:
+        d = {"updated": STUDENTS["updated"], "courses": STUDENTS["courses"]}
+    DATA.mkdir(exist_ok=True)
+    STUDENTS_FILE.write_text(json.dumps(d), encoding="utf-8")
+
+
+def read_course_students(rd, tab, cid):
+    """The students of one course. Canvas draws the People page with JavaScript, 50 at a time as you
+    scroll, so render it in a spare tab and scroll to the end (no /api/ request from here)."""
+    tab.goto(f"{rd.base}/courses/{cid}/users", wait_until="domcontentloaded")
+    try:
+        tab.wait_for_selector("#content tbody tr", timeout=10000)
+    except Exception:
+        return []
+    rows = 0
+    for _ in range(STUDENT_MAX_SCROLLS):
+        tab.mouse.wheel(0, 30000)
+        tab.wait_for_timeout(900)
+        n = tab.eval_on_selector_all("#content tbody tr", "e => e.length")
+        if n == rows:
+            tab.wait_for_timeout(1200)                      # one more look: the next 50 may be slow
+            if tab.eval_on_selector_all("#content tbody tr", "e => e.length") == rows:
+                break
+        rows = n
+    return student_rows(tab.evaluate(JS_PEOPLE_ROWS))
+
+
+def read_students(rd):
+    """Read the students of every course inside the saved limit into data/students.json (courses read
+    in the last day are skipped, so a stopped run carries on where it left off)."""
+    try:
+        with LOCK:
+            limited = bool(SCOPE["codes"] or SCOPE["terms"])
+        if not limited:
+            return log("Set a limit first (Courses tab), so only the courses you care about are read.")
+        courses = courses_payload()["list"]
+        log(f"Reading the students of {len(courses)} courses...")
+        tab, done = rd.page.context.new_page(), 0
+        try:
+            for i, course in enumerate(courses, 1):
+                if STOP.is_set():
+                    return log("Stopped. What was read is kept.")
+                with LOCK:
+                    entry = STUDENTS["courses"].get(course["id"])
+                    STUDENTS["note"] = f"{i}/{len(courses)} {course['name'][:34]}"
+                if entry and time.time() - entry["read"] < STUDENTS_MAX_AGE:
+                    continue
+                rd.pause()
+                try:
+                    studs = read_course_students(rd, tab, course["id"])
+                except Exception as e:
+                    log(f"  skip {course['name'][:40]}: {e}")
+                    continue
+                with LOCK:
+                    STUDENTS["courses"][course["id"]] = {"read": time.time(), "students": studs}
+                    STUDENTS["by_id"] = build_index({c: v["students"] for c, v in STUDENTS["courses"].items()})
+                    STUDENTS.update(updated=time.time(), version=STUDENTS["version"] + 1)
+                done += 1
+                if done % 5 == 0:
+                    save_students()
+                log(f"[{i}/{len(courses)}] {course['name'][:44]}: {len(studs)} students")
+        finally:
+            tab.close()
+        save_students()
+        with LOCK:
+            people = len(STUDENTS["by_id"])
+        log(f"Done. {done} courses read; {people} different students in all.")
+    finally:
+        with LOCK:
+            STUDENTS.update(reading=False, note="")
 
 
 def save_courses():
@@ -685,15 +864,25 @@ PANEL_FILE = Path(__file__).parent / "panel.js"   # the sidebar: edit it, and --
 COMMANDS = ("probe", "run")
 
 
+# Pages on Canvas run third-party scripts, and a Playwright binding is visible to all of them. So every
+# call must also carry a secret made fresh on each run, which only the sidebar's own code holds.
+TOKEN = secrets.token_hex(16)
+
+
+def token_ok(given):
+    return isinstance(given, str) and secrets.compare_digest(given.encode(), TOKEN.encode())
+
+
 def trusted_frame(frame_url, is_top, host):
     """Only the top frame of the Canvas host may drive the program."""
     return bool(is_top) and urlparse(frame_url or "").netloc == host
 
 
-def render_panel(host, font=b"", sketch=b"", source=None):
+def render_panel(host, font=b"", sketch=b"", source=None, token=None):
     """The panel script for one Canvas host, with the font and sketch inlined as data."""
     js = PANEL_FILE.read_text(encoding="utf-8") if source is None else source
     return (js.replace("__HOST__", json.dumps(host))
+            .replace("__TOKEN__", json.dumps(TOKEN if token is None else token))
             .replace("__FONT__", base64.b64encode(font).decode())
             .replace("__SKETCH__", base64.b64encode(sketch).decode()))
 
@@ -719,9 +908,9 @@ def swap_panel(ctx, host):
 def install_panel(ctx, base):
     host = urlparse(base).netloc
 
-    def gate(source, op, arg=None):
+    def gate(source, token=None, op=None, arg=None):
         frame = source["frame"]
-        if not trusted_frame(frame.url, frame.parent_frame is None, host):
+        if not trusted_frame(frame.url, frame.parent_frame is None, host) or not token_ok(token):
             return None
         if op == "poll":
             try:
@@ -732,8 +921,10 @@ def install_panel(ctx, base):
                 lines, nxt = LOG[start:], len(LOG)
                 cv, refreshing = COURSES["version"], COURSES["refreshing"]
                 finding, note = COURSES["finding"], COURSES["note"]
+                reading, snote, sv = STUDENTS["reading"], STUDENTS["note"], STUDENTS["version"]
             return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists(),
-                    "cv": cv, "refreshing": refreshing, "finding": finding, "note": note}
+                    "cv": cv, "refreshing": refreshing, "finding": finding, "note": note,
+                    "reading": reading, "snote": snote, "sv": sv}
         if op in ("courses", "refresh"):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
@@ -741,6 +932,20 @@ def install_panel(ctx, base):
         if op == "scope":
             set_scope(arg)
             return courses_payload()
+        if op == "students":
+            return students_payload(arg if isinstance(arg, str) else "")
+        if op == "student":
+            return student_detail(arg)
+        if op == "students_read":
+            with LOCK:
+                start = not STUDENTS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if start:
+                    STUDENTS["reading"] = True
+            if start:
+                CMDS.put(("students", source["page"]))
+            else:
+                log("Busy: wait for the current task or press Stop.")
+            return students_payload()
         if op == "admin":
             with LOCK:
                 start = not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
@@ -855,6 +1060,9 @@ def main():
     PROFILE.mkdir(parents=True, exist_ok=True)
     load_courses()
     load_scope()
+    load_students()
+    if dev:    # lets a local test script talk to the sidebar's binding; dev mode already opens the debug port
+        (DATA / "dev_token").write_text(TOKEN, encoding="utf-8")
     with sync_playwright() as p:
         if dev:
             if not cdp_up():
@@ -899,7 +1107,7 @@ def main():
                 BUSY.set()
                 try:
                     {"probe": probe, "run": sweep, "courses": refresh_courses,
-                     "admin": find_admin_courses}[cmd](Reader(tab, base))
+                     "admin": find_admin_courses, "students": read_students}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:

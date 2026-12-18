@@ -195,6 +195,31 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rd.get_many(["https://elsewhere.example/x"])
 
+    def test_students(self):
+        rows = [{"id": "1", "name": " Ada  Lovelace ", "login": "alovelace", "sis": "S-201234567", "section": "A", "role": "Student"},
+                {"id": "2", "name": "Bo Tan", "login": "200000001@x.ac.uk", "sis": "", "section": "", "role": "Student"},
+                {"id": "3", "name": "Teach Er", "login": "t", "sis": "T-123456789", "section": "", "role": "Teacher"},
+                {"id": "1", "name": "dup", "login": "", "sis": "", "section": "", "role": "Student"},
+                {"id": "", "name": "no link", "login": "", "sis": "", "section": "", "role": "Student"},
+                {"id": "4", "name": "Cy Short", "login": "x", "sis": "S-12345", "section": "", "role": "Student (Inactive)"}]
+        studs = audit.student_rows(rows)
+        self.assertEqual([(s["id"], s["name"], s["number"]) for s in studs],
+                         [("1", "Ada Lovelace", "201234567"), ("2", "Bo Tan", "200000001"), ("4", "Cy Short", "")])
+        idx = audit.build_index({"10": studs[:2], "11": studs[:1]})
+        self.assertEqual(idx["1"]["courses"], ["10", "11"])
+        self.assertEqual([e["name"] for e in audit.find_students(idx, "2012")], ["Ada Lovelace"])      # number: contains
+        self.assertEqual([e["name"] for e in audit.find_students(idx, "lace ada")], ["Ada Lovelace"])  # name: every word
+        self.assertEqual(audit.find_students(idx, "zzz"), [])
+        self.assertEqual(audit.find_students(idx, "  "), [])
+
+    def test_token(self):
+        self.assertTrue(audit.token_ok(audit.TOKEN))
+        for bad in (None, "", "x", audit.TOKEN[:-1], 5, "\u00e9" * 32):
+            self.assertFalse(audit.token_ok(bad))
+        self.assertIn(audit.TOKEN, audit.render_panel("canvas.example"))
+        self.assertNotIn("__TOKEN__", audit.render_panel("canvas.example"))
+        self.assertIn("other-secret", audit.render_panel("canvas.example", token="other-secret"))
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

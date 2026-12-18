@@ -1,5 +1,6 @@
 (() => {
   const HOST = __HOST__;
+  const TOKEN = __TOKEN__;       // per-run secret: page scripts can see the binding but cannot ask it for data
   if (window !== window.top || location.host !== HOST) return;
   const FONT_B64 = "__FONT__";
   const SKETCH_B64 = "__SKETCH__";
@@ -72,6 +73,11 @@
     .adminline:empty { display: none; }
     .adminline .lnk { font-size: 14px; margin: 0; }
     .limited { margin: 4px 0 10px; }
+    .detail { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 4px 18px 12px; }
+    .sname { font-size: 24px; line-height: 1.2; margin: 8px 0 2px; }
+    .sb2 { margin: 0 0 6px; font-size: 14.5px; color: #8a8a8a; }
+    .cline { font-size: 16px; line-height: 1.3; margin: 4px 0 0; overflow-wrap: anywhere; }
+    .detail .sb { font-size: 13.5px; color: #8a8a8a; margin: 0 0 6px; overflow-wrap: anywhere; }
     .hint { margin: 0 0 6px; font-size: 14px; color: #8a8a8a; }
     .flabel { display: block; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; margin: 8px 0 0; }
     .limitbox { display: block; font: 15px/1.4 ui-monospace, Consolas, monospace; color: #1a1a1a; width: 100%; margin-top: 3px;
@@ -211,8 +217,24 @@
       el('p', 'Courses you administer but are not enrolled on.', [], 'hint'),
       adminLine, asearch, alab, alist], 'find');
 
+    // students view: type a name or 9-digit number; pick one to see their courses and extensions
+    const ssearch = el('input', '', [], 'search');
+    ssearch.type = 'text'; ssearch.placeholder = 'Name or student number'; ssearch.autocomplete = 'off';
+    ssearch.spellcheck = false;
+    ssearch.setAttribute('aria-label', 'Search students by name or student number');
+    const smetaText = el('span');
+    const sreadB = btn('Read students', () => { sreading = true; showSMeta(); call('students_read').then(applyStudents); }, 'lnk');
+    const slist = el('ul', '', [], 'list');
+    slist.setAttribute('role', 'listbox');
+    const snone = el('p', '', [], 'none');
+    const sdetail = el('div', '', [], 'detail');
+    sdetail.hidden = true;
+    const studentsView = el('div', '', [
+      el('p', 'Students', [], 'eyebrow'), ssearch, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find');
+
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
+    let sreading = false, snote = '', sv = -1, speople = 0, sread = 0, supdated = 0, shits = [], ssel = 0, squery = 0;
     let accounts = [], entries = [], aentries = [], asel = 0;   // entries: what the course list shows; aentries: the admin accounts
     let finding = false, note = '', adminCount = 0, adminFor = '';   // the search of your admin accounts
     let scope = {codes: [], terms: []}, total = 0;   // the saved limit, and how many courses there are without it
@@ -334,6 +356,71 @@
       adminCount = r.admin || 0; adminFor = r.admin_for || ''; finding = !!r.finding;
       render();
     };
+    // ---- students
+    const dateText = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : 'none';
+    const showSMeta = () => {
+      smetaText.textContent = sreading ? 'Reading students: ' + (snote || 'starting') + ' '
+        : !speople ? (limited() ? 'No students read yet. ' : 'Set a limit in Courses first. ')
+        : speople + ' students in ' + sread + ' courses \u00b7 read ' + ago(supdated) + ' ';
+      sreadB.hidden = sreading || !limited();
+      sreadB.textContent = speople ? 'Read again' : 'Read students';
+    };
+    const hiliteS = () => [...slist.children].forEach((li, i) => li.classList.toggle('on', i === ssel));
+    const showStudent = async (id) => {
+      const d = await call('student', id);
+      if (!d) return;
+      const lines = [];
+      const back = btn('\u2039 Back to results', () => { sdetail.hidden = true; slist.hidden = false; snone.hidden = false; ssearch.focus(); }, 'lnk');
+      lines.push(back, el('p', d.name, [], 'sname'), el('p', d.number ? 'Student number ' + d.number : 'No 9-digit number on file (' + (d.sis || 'no SIS ID') + ')', [], 'sb2'),
+        el('p', 'Support plan: not checked yet (plan file and Canvas marker still to be set up)', [], 'sb2'));
+      lines.push(el('p', 'Courses (' + d.courses.length + ')', [], 'alab'));
+      d.courses.forEach(c => lines.push(el('div', c.name, [], 'cline')));
+      const ext = d.extensions.filter(x => x.is_extension === 'True');
+      lines.push(el('p', d.swept ? 'Extensions (' + ext.length + ')' : 'Extensions', [], 'alab'));
+      if (!d.swept) lines.push(el('p', 'Run a sweep in the Audit tab first.', [], 'sb2'));
+      else if (!ext.length) lines.push(el('p', 'None in the last sweep.', [], 'sb2'));
+      ext.forEach(x => {
+        const bits = [];
+        if (x.due_days && Number(x.due_days) > 0) bits.push('due +' + x.due_days + ' d');
+        if (x.lock_days && Number(x.lock_days) > 0) bits.push('closes +' + x.lock_days + ' d');
+        if (!bits.length) bits.push('due ' + dateText(x.due));
+        const shared = Number(x.shared_with) > 5 ? ' \u00b7 with ' + x.shared_with + ' students' : '';
+        lines.push(el('div', '', [el('div', x.assignment_title || 'Assignment', [], 'cline'),
+          el('div', x.course_name + ' \u00b7 ' + bits.join(', ') + shared, [], 'sb')]));
+      });
+      sdetail.replaceChildren(...lines);
+      sdetail.hidden = false; slist.hidden = true; snone.hidden = true;
+    };
+    const renderStudents = () => {
+      slist.replaceChildren(...shits.map((h, i) => {
+        const li = el('li', '', [el('div', h.name, [], 'nm'), el('div', [h.number, h.courses + (h.courses === 1 ? ' course' : ' courses')].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
+        li.setAttribute('role', 'option');
+        li.onclick = () => showStudent(h.id);
+        li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && ssel !== i) { ssel = i; hiliteS(); } };
+        return li;
+      }));
+      snone.textContent = !ssearch.value.trim() ? (speople ? 'Type a name or a 9-digit student number.' : '')
+        : shits.length ? '' : 'No student matches.';
+      ssel = Math.min(ssel, Math.max(0, shits.length - 1));
+      hiliteS(); showSMeta();
+    };
+    const applyStudents = (r) => {
+      if (!r) return;
+      speople = r.people; sread = r.read_courses; supdated = r.updated; sreading = r.reading; snote = r.note; sv = r.version;
+      shits = r.hits; renderStudents();
+    };
+    const searchStudents = () => { const q = ++squery; call('students', ssearch.value).then(r => { if (q === squery) applyStudents(r); }); };
+    let stimer = 0;
+    ssearch.addEventListener('input', () => { ssel = 0; sdetail.hidden = true; slist.hidden = false; clearTimeout(stimer); stimer = setTimeout(searchStudents, 120); });
+    ssearch.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'ArrowDown') { ssel = Math.min(ssel + 1, shits.length - 1); hiliteS(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { ssel = Math.max(ssel - 1, 0); hiliteS(); e.preventDefault(); }
+      else if (e.key === 'Enter' && shits[ssel]) showStudent(shits[ssel].id);
+      else if (e.key === 'Escape') { if (ssearch.value) { ssearch.value = ''; searchStudents(); } else ssearch.blur(); }
+    });
+    ssearch.addEventListener('keyup', (e) => e.stopPropagation());
+    ssearch.addEventListener('keypress', (e) => e.stopPropagation());
     const focusSearch = () => setTimeout(() => { search.focus(); search.select(); }, 0);
     search.addEventListener('input', () => { sel = 0; list.scrollTop = 0; render(); });
     search.addEventListener('keydown', (e) => {
@@ -359,10 +446,11 @@
     const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
     const navWork = btn('Audit', () => setView('work'), '');
     const navAdmin = btn('Admin', () => { setView('admin'); setTimeout(() => asearch.focus(), 0); }, '');
-    const nav = el('div', '', [navFind, navAdmin, navWork], 'nav');
+    const navStudents = btn('Students', () => { setView('students'); setTimeout(() => ssearch.focus(), 0); searchStudents(); }, '');
+    const nav = el('div', '', [navFind, navStudents, navAdmin, navWork], 'nav');
 
     const foot = el('div', 'Read-only. Nothing leaves this machine.', [], 'foot');
-    const box = el('div', '', [bar, nav, landing, find, adminView, work, foot], 'box');
+    const box = el('div', '', [bar, nav, landing, find, studentsView, adminView, work, foot], 'box');
     root.appendChild(box);
 
     let open = sessionStorage.getItem('audit_open') !== '0';
@@ -373,11 +461,13 @@
       landing.hidden = !(open && v === 'landing');
       find.hidden = !(open && v === 'find');
       adminView.hidden = !(open && v === 'admin');
+      studentsView.hidden = !(open && v === 'students');
       work.hidden = !(open && v === 'work');
       nav.hidden = !(open && v !== 'landing');
       navAdmin.hidden = !accounts.length;
       navFind.classList.toggle('on', v === 'find');
       navAdmin.classList.toggle('on', v === 'admin');
+      navStudents.classList.toggle('on', v === 'students');
       navWork.classList.toggle('on', v === 'work');
       foot.hidden = !open;
       arrow.textContent = open ? '\u00bb' : '\u00ab';
@@ -390,7 +480,7 @@
     paint();
 
     const call = async (op, arg) => {
-      try { return await window.__audit(op, arg); } catch (e) { return null; }
+      try { return await window.__audit(TOKEN, op, arg); } catch (e) { return null; }
     };
     async function download() {
       const text = await call('csv');
@@ -419,6 +509,8 @@
       if (r.cv !== cv && !loading) { loading = true; call('courses').then(applyCourses); }
       if (r.refreshing !== refreshing) { refreshing = r.refreshing; showMeta(); }
       if (r.finding !== finding || (r.finding && r.note !== note)) { finding = r.finding; note = r.note; showMeta(); }
+      if (r.reading !== sreading || (r.reading && r.snote !== snote)) { sreading = r.reading; snote = r.snote; showSMeta(); }
+      if (r.sv !== sv) { sv = r.sv; searchStudents(); }
     };
     // Alt+K from anywhere on the page: open the sidebar at the course search
     const onKey = (e) => {
@@ -431,6 +523,7 @@
     document.addEventListener('keydown', onKey, true);
     document.documentElement.appendChild(host);
     loading = true; call('courses').then(applyCourses);
+    searchStudents();
     poll();
     const timer = setInterval(poll, 1000);
     host._lhStop = () => {

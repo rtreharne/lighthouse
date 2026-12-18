@@ -46,6 +46,18 @@ there are any, an **Admin** tab appears; if there are none, the tab is not shown
 It lists your accounts: type your words and choose one, and Canvas's own admin search opens
 with them filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
 
+## Students
+
+The **Students** tab finds a student across every course inside your limit. Press **Read students**
+(it needs a limit first): for each course it renders the People page in a spare tab, scrolls to the
+end and keeps each student's name, Canvas ID and 9-digit number (the digits inside their SIS ID).
+Courses read in the last day are skipped, so Stop and carry on later without losing anything.
+It is slow: about 40 seconds for a course of 500 students. Then type a name or a student number
+(any part of it) to get matches; choose one for their courses and every extension that names them
+in the last sweep (cohort-wide ones are marked "with N students"). Support-plan matching comes next.
+The index is `data/students.json`; it holds student names and numbers, so it stays on this machine
+(git-ignored) and is never uploaded.
+
 **Limit** (next to Refresh) narrows everything to the courses you care about, with two
 separate filters. **Code** (`BIOS, LIFE`) matches the course code only, i.e. what follows the
 year up to the title, so `BIOS101` counts but "Biosciences for life" in a title does not.
