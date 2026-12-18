@@ -118,6 +118,28 @@ class Tests(unittest.TestCase):
         self.assertEqual((b["term"], b["role"], b["pub"], b["year"]), ("", "Student", False, 2020))
         self.assertEqual((c["section"], c["role"], c["year"]), ("past", "TA", 2023))   # year from term
 
+    def test_scope(self):
+        cs = {n: {"name": n, "term": t} for n, t in [
+            ("202627-LIFE101 - Cells", "2026-27 Academic Year"), ("202627-BIOS201 - Genes", "2026-27 Academic Year"),
+            ("202526-BIOS201 - Genes", "2025-26 Academic Year"), ("202627-PSYC100 - Biosciences for life", ""),
+            ("(VITAL) - 202021-LIFE714 - Old", ""), ("202526-NY-BIOS106PSEUDO1 - X", "")]}
+        pick = lambda sc: [n for n, c in cs.items() if audit.in_scope(c, audit.clean_scope(sc))]
+        self.assertEqual(audit.course_code("202627-BIOS101 - Cells"), "-BIOS101")
+        self.assertEqual(audit.course_code("(VITAL) - 202021-LIFE714 - X"), "-LIFE714")
+        self.assertEqual(audit.course_code("BIOS101 - Cells"), "BIOS101")
+        # the code never matches the title: PSYC100's title says Biosciences and life
+        self.assertEqual(pick({"codes": ["bios", "LIFE"]}),
+                         ["202627-LIFE101 - Cells", "202627-BIOS201 - Genes", "202526-BIOS201 - Genes",
+                          "(VITAL) - 202021-LIFE714 - Old", "202526-NY-BIOS106PSEUDO1 - X"])
+        self.assertEqual(pick({"codes": ["BIOS", "LIFE"], "terms": ["202627"]}),
+                         ["202627-LIFE101 - Cells", "202627-BIOS201 - Genes"])
+        self.assertEqual(pick({"terms": ["2026-27"]}), pick({"terms": ["202627"]}))   # dashes do not matter
+        self.assertEqual(len(pick({})), len(cs))                                      # no limit: everything
+        self.assertEqual(audit.clean_scope({"codes": [" a ", "", 5], "terms": "junk"}), {"codes": ["a", "5"], "terms": []})
+        self.assertEqual(audit.clean_scope(None), {"codes": [], "terms": []})
+        self.assertEqual(len(audit.clean_scope({"codes": ["x"] * 99})["codes"]), audit.SCOPE_MAX[0])
+        self.assertEqual(audit.clean_scope({"terms": ["x" * 500]})["terms"][0], "x" * audit.SCOPE_MAX[1])
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

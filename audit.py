@@ -211,6 +211,9 @@ LOG, LOCK = [], threading.Lock()
 CMDS = queue.Queue()
 STOP = threading.Event()
 BUSY = threading.Event()
+SCOPE_FILE = DATA / "scope.json"
+SCOPE = {"codes": [], "terms": []}   # a course must match one code (if any) and one term (if any)
+SCOPE_MAX = (20, 40)                 # terms per filter, characters per term
 COURSES_FILE = DATA / "courses.json"
 COURSES_MAX_AGE = 24 * 3600      # re-read /courses at most daily unless asked
 COURSES = {"list": [], "updated": 0, "version": 0, "refreshing": False,
@@ -268,6 +271,65 @@ def probe(rd):
     log(f"Assignment links: {len(link_ids(s, RE_ASSIGNMENT))}")
 
 
+def clean_scope(raw):
+    """What the page sent, as {"codes": [...], "terms": [...]}: trimmed, no blanks, sizes capped."""
+    max_terms, max_len = SCOPE_MAX
+    out = {}
+    for key in ("codes", "terms"):
+        vals = raw.get(key) if isinstance(raw, dict) else None
+        vals = [str(t).strip()[:max_len] for t in (vals if isinstance(vals, list) else [])[:max_terms]]
+        out[key] = [t for t in vals if t]
+    return out
+
+
+RE_YEAR = re.compile(r"(?<!\d)20\d{4}(?!\d)")
+
+
+def course_code(name):
+    """The code part of a course name: what follows the year up to the title, so the title's words
+    never match. '202627-BIOS101 - Cells' -> '-BIOS101'; '(VITAL) - 202021-LIFE714 - X' -> '-LIFE714'."""
+    m = RE_YEAR.search(name or "")
+    return (name or "")[m.end():].split(" - ")[0] if m else (name or "").split(" - ")[0]
+
+
+def in_scope(course, scope):
+    """Code filter: any term inside the course code. Term filter: any term (dashes ignored, so 202627 and
+    2026-27 are the same) inside the year in the name or the term column. An empty filter lets everything by."""
+    name = course.get("name", "")
+    code = course_code(name).lower()
+    when = (" ".join(RE_YEAR.findall(name)) + " " + course.get("term", "")).replace("-", "").lower()
+    return (not scope["codes"] or any(t.lower() in code for t in scope["codes"])) \
+        and (not scope["terms"] or any(t.replace("-", "").lower() in when for t in scope["terms"]))
+
+
+def scope_text(scope):
+    parts = []
+    if scope["codes"]:
+        parts.append("code " + " or ".join(scope["codes"]))
+    if scope["terms"]:
+        parts.append("term " + " or ".join(scope["terms"]))
+    return " and ".join(parts) or "all courses"
+
+
+def load_scope():
+    try:
+        scope = clean_scope(json.loads(SCOPE_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        scope = clean_scope(None)
+    with LOCK:
+        SCOPE.update(scope)
+
+
+def set_scope(raw):
+    scope = clean_scope(raw)
+    with LOCK:
+        SCOPE.update(scope)
+        COURSES["version"] += 1          # every open sidebar notices and reloads its list
+    DATA.mkdir(exist_ok=True)
+    SCOPE_FILE.write_text(json.dumps(scope), encoding="utf-8")
+    log("Scope: " + scope_text(scope))
+
+
 def account_links(links):
     """[{id, name}] from the (href, text) pairs of the rendered /accounts page: one per account."""
     out, seen = [], set()
@@ -302,15 +364,21 @@ def load_courses():
     try:
         d = json.loads(COURSES_FILE.read_text(encoding="utf-8"))
         with LOCK:
-            COURSES.update(list=d["list"], updated=d["updated"], version=1 if d["list"] else 0,
+            COURSES.update(list=d["list"], updated=d["updated"], version=int(time.time()) if d["list"] else 0,   # new each run, so open sidebars reload
                            accounts=d.get("accounts"))
     except (OSError, ValueError, KeyError, TypeError):
         pass
 
 
 def courses_payload():
+    """What the sidebar sees: the courses inside the saved scope, plus how many there are in all."""
     with LOCK:
-        return dict(COURSES)
+        p, scope = dict(COURSES), {k: list(v) for k, v in SCOPE.items()}
+    p["total"] = len(p["list"])
+    p["scope"] = scope
+    if scope["codes"] or scope["terms"]:
+        p["list"] = [c for c in p["list"] if in_scope(c, scope)]
+    return p
 
 
 def want_courses(force=False):
@@ -356,6 +424,12 @@ def sweep(rd):
     try:
         log("Reading course list...")
         courses = link_ids(scan(rd.get(PATH_COURSES)), RE_COURSE)
+        with LOCK:
+            scope = {k: list(v) for k, v in SCOPE.items()}
+        if scope["codes"] or scope["terms"]:                      # the saved scope: only look at the courses you limited yourself to
+            listed = len(courses)
+            courses = {cid: name for cid, name in courses.items() if in_scope({"name": name}, scope)}
+            log(f"Scope on: {len(courses)} of {listed} courses.")
         log(f"{len(courses)} courses listed. Checking SIS IDs...")
         matched = []
         for cid, name in courses.items():
@@ -471,6 +545,9 @@ def install_panel(ctx, base):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
             return courses_payload()
+        if op == "scope":
+            set_scope(arg)
+            return courses_payload()
         if op in COMMANDS:
             if BUSY.is_set():
                 log("Busy: wait for the current task or press Stop.")
@@ -574,6 +651,7 @@ def main():
 
     PROFILE.mkdir(parents=True, exist_ok=True)
     load_courses()
+    load_scope()
     with sync_playwright() as p:
         if dev:
             if not cdp_up():

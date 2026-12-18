@@ -44,6 +44,14 @@ Admin courses aren't on your `/courses` page. The tool finds the accounts you ad
 lists them under the results. Choose one and Canvas's own admin search opens with your
 words filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
 
+**Limit** (next to Refresh) narrows everything to the courses you care about, with two
+separate filters. **Code** (`BIOS, LIFE`) matches the course code only, i.e. what follows the
+year up to the title, so `BIOS101` counts but "Biosciences for life" in a title does not.
+**Term** (`202627`, or `2026-27`) matches the year in the name or the term column. Commas
+mean "or"; a course must pass both filters (either may be empty). It is saved in
+`data/scope.json`, applies to the switcher and to **Run sweep** (which then only visits those
+courses), and **Show all** removes it. Admin-account search is unaffected.
+
 The course list is read once, kept in `data/courses.json` (git-ignored) and refreshed
 daily, or when you press **Refresh** (which also looks up your admin accounts again).
 

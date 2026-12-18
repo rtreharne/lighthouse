@@ -70,6 +70,16 @@
     .alist .item { padding-top: 3px; padding-bottom: 3px; }
     .alist .nm { font-size: 16px; }
     .sb:empty { display: none; }
+    .limiton { margin: 0 0 6px; font-size: 14px; color: #1a1a1a; overflow-wrap: anywhere; }
+    .limiton:empty { display: none; }
+    .limited { margin: 4px 0 10px; }
+    .hint { margin: 0 0 6px; font-size: 14px; color: #8a8a8a; }
+    .flabel { display: block; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; margin: 8px 0 0; }
+    .limitbox { display: block; font: 15px/1.4 ui-monospace, Consolas, monospace; color: #1a1a1a; width: 100%; margin-top: 3px;
+                border: 1px solid #c8c8c8; border-radius: 0; padding: 6px 8px; outline: none; background: #fff; text-transform: none; letter-spacing: 0; }
+    .limitbox:focus { border-color: #1a1a1a; }
+    .limited .row { margin: 8px 0 0; }
+    .btn.small { padding: 7px 16px; margin-right: 14px; }
     .alab { overflow-wrap: anywhere; letter-spacing: .12em; }
     @keyframes unveil { from { opacity: 0; filter: blur(14px); transform: translateY(.06em) scale(1.04); }
                         60% { opacity: 1; } to { opacity: 1; filter: blur(0); transform: none; } }
@@ -165,11 +175,48 @@
     alist.setAttribute('role', 'listbox');
     const alab = el('p', '', [], 'alab');
     const admin = el('div', '', [alab, alist], 'admin');
-    const find = el('div', '', [search, el('p', '', [metaText, refreshB], 'meta'), list, noneEl, admin], 'find');
+    // limit: a code filter and a term filter; commas inside one mean "or", and a course must pass both
+    const limitB = btn('Limit', () => toggleLimit(), 'lnk');
+    const limitOn = el('p', '', [], 'limiton');
+    const field = (label, placeholder) => {
+      const i = el('input', '', [], 'limitbox');
+      i.type = 'text'; i.placeholder = placeholder; i.spellcheck = false; i.autocomplete = 'off';
+      i.setAttribute('aria-label', label);
+      i.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') { applyLimit(); e.preventDefault(); } else if (e.key === 'Escape') toggleLimit();
+      });
+      i.addEventListener('keyup', (e) => e.stopPropagation());
+      i.addEventListener('keypress', (e) => e.stopPropagation());
+      return [el('label', label, [i], 'flabel'), i];
+    };
+    const [codeL, codeBox] = field('Code', 'BIOS, LIFE');
+    const [termL, termBox] = field('Term', '202627');
+    const applyB = btn('Apply', () => applyLimit(), 'btn small');
+    const noLimitB = btn('Show all', () => { codeBox.value = ''; termBox.value = ''; applyLimit(); }, 'lnk');
+    const limitEd = el('div', '', [
+      el('p', 'Commas mean \u201cor\u201d. Code matches the course code only (BIOS101), term the year (202627 or 2026-27).', [], 'hint'),
+      codeL, termL, el('div', '', [applyB, noLimitB], 'row')], 'limited');
+    limitEd.hidden = true;
+    const find = el('div', '', [search, el('p', '', [metaText, refreshB, limitB], 'meta'), limitOn, limitEd, list, noneEl, admin], 'find');
 
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
     let accounts = [], entries = [];      // entries: everything selectable, your courses first, then the admin accounts
+    let scope = {codes: [], terms: []}, total = 0;   // the saved limit, and how many courses there are without it
+    const limited = () => scope.codes.length > 0 || scope.terms.length > 0;
+    const describe = () => [scope.codes.length ? 'code ' + scope.codes.join(' or ') : '',
+                            scope.terms.length ? 'term ' + scope.terms.join(' or ') : ''].filter(Boolean).join('  and  ');
+    const toggleLimit = () => {
+      limitEd.hidden = !limitEd.hidden;
+      if (!limitEd.hidden) { codeBox.value = scope.codes.join(', '); termBox.value = scope.terms.join(', '); codeBox.focus(); }
+      else focusSearch();
+    };
+    const applyLimit = () => {
+      const terms = (v) => v.split(',').map(t => t.trim()).filter(Boolean);
+      call('scope', {codes: terms(codeBox.value), terms: terms(termBox.value)})
+        .then(r => { applyCourses(r); limitEd.hidden = true; sel = 0; render(); focusSearch(); });
+    };
     const prep = (c) => Object.assign(c, {h: [c.name, c.nick, c.term, c.role].join(' ').toLowerCase()});
     const score = (c, toks) => {       // every word must match: as a word start 3, inside a word 2, scattered letters 1
       let total = 0;
@@ -195,8 +242,10 @@
       const q = search.value.trim();
       metaText.textContent = refreshing ? (all.length ? 'Updating your courses...' : 'Reading your courses...')
         : !all.length ? 'No courses yet.'
-        : (q ? matched + ' of ' + all.length : all.length) + ' courses \u00b7 updated ' + ago(updated);
+        : (q ? matched + ' of ' + all.length : all.length) + (limited() ? ' of ' + total : '') + ' courses \u00b7 updated ' + ago(updated);
       refreshB.hidden = refreshing;
+      limitB.textContent = limited() ? 'Limit: on' : 'Limit';
+      limitOn.textContent = limited() ? 'Only ' + describe() : '';
     };
     const go = (entry, newTab) => {
       if (newTab) window.open(entry.url, '_blank', 'noopener'); else location.href = entry.url;
@@ -249,6 +298,7 @@
       if (!r) return;
       all = r.list.map(prep); cv = r.version; updated = r.updated; refreshing = r.refreshing;
       accounts = r.accounts || [];
+      scope = r.scope || {codes: [], terms: []}; total = r.total || all.length;
       render();
     };
     const focusSearch = () => setTimeout(() => { search.focus(); search.select(); }, 0);
