@@ -81,3 +81,21 @@ LTI custom fields requested: `canvas_course_id=$Canvas.course.id`, `canvas_assig
 - uniwebdev connected (2026-11-27): API key client ID 10000000000020 on platform 2 (the key has every GET scope ticked; Lighthouse requests only its 12, and Canvas accepted them as written). Owner authorised; the course page reads the course from the API. Stages 1–2 verified end to end.
 - Automatic key creation is possible (`POST /api/v1/accounts/:id/developer_keys` returns `api_key` to admins, plus a binding call to switch it On) with a temporary admin token. The owner chose manual setup for now.
 - Next: stage 3 (paging, rate limits, recorded-response tests), then stage 4 pages.
+
+## IT / security review: to do (raised 2026-11-27, owner deferred to the next session)
+
+How university IT (e.g. Liverpool) would see it. Strengths: LTI 1.3 + Dynamic Registration, enforced read-only scopes plus the app's own allow-list, per-user tokens (Canvas permissions apply; switching the key off revokes everyone), no course data stored, staff only, small codebase.
+
+Quick fixes, before or alongside stage 3:
+- [ ] Keep OAuth `code`/`state` out of access logs (the callback URL is currently logged in full).
+- [ ] Separate `ENCRYPTION_KEY` in production; delete tokens unused for 90 days; consider the key's "auto-expire tokens" option.
+- [ ] Settings page for root-account admins only (sub-account admins currently pass); lock down or remove `/admin/` publicly.
+- [ ] HSTS and a Content Security Policy (allow framing by the Canvas origin via `frame-ancestors`); basic rate limiting.
+- [ ] `DEBUG=false` and gunicorn anywhere real (dev currently runs `runserver` with DEBUG through the tunnel).
+
+Conversations, not code:
+- [ ] Production hosting (UK/EU, patching, backups, monitoring, owner). Currently the owner's machine via a Cloudflare tunnel; Cloudflare (US) terminates TLS.
+- [ ] Data protection impact assessment and privacy notice: student names, grades, comments and rubric marks pass through even though none is stored.
+- [ ] Vendor security questionnaire (e.g. HECVAT), pen test, WCAG 2.2 AA accessibility statement.
+- [ ] Governance: service owner, support cover, code ownership and location, the institution's LTI approval process.
+- [ ] One-page summary for IT: what it reads, what it stores, where it runs, how to switch it off, who supports it.
