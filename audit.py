@@ -2,7 +2,8 @@
 
 Opens a separate Chrome window (own profile folder) for you to log in to Canvas,
 then reads ordinary Canvas pages through that window and lists individual-student
-assignment overrides for courses whose SIS ID matches BIOSX-20YZ.
+assignment overrides (one row per student) for the courses inside your saved limit,
+including admin courses you are not enrolled on.
 
 No /api/ requests from this program, no writes to Canvas, no data leaves this
 machine. No server at all: the controls are a small panel drawn on Canvas pages
@@ -26,25 +27,29 @@ import sys
 import threading
 import time
 import urllib.request
+from datetime import datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
 # ---- settings (change here) --------------------------------------------------
 START_YEAR = 26          # first year of the pair: 26 = 2026/27. None = any year.
-PAUSE_MS = 600           # gap between page loads
+PAUSE_MS = 600
+EDIT_AT_ONCE = 3        # assignment edit pages fetched at the same time
+ONLY_MULTIPLE_DATES = True   # open only the edit pages of assignments Canvas marks "Multiple Dates" (see CLAUDE.md)           # gap between page loads
 ASSETS = Path(__file__).parent / "assets"
 DEV_PORT = 9222          # --dev only: Chrome's debugging port, on 127.0.0.1
 DATA = Path(__file__).parent / "data"
 PROFILE = DATA / "profile"
 RESULTS = DATA / "results.csv"
-COLUMNS = ["course_id", "course_name", "sis_id", "assignment_id", "assignment_title",
-           "override_title", "student_count", "student_ids", "due_at", "unlock_at", "lock_at"]
+COLUMNS = ["course_id", "course_name", "assignment_id", "assignment_title", "override_id", "shared_with",
+           "student_canvas_id", "student_name",
+           "base_due", "due", "due_days", "base_unlock", "unlock", "base_lock", "lock", "lock_days", "is_extension"]
 
 # Page paths and selectors: all ordinary UI pages, never /api/.
 PATH_COURSES = "/courses"
 PATH_SETTINGS = "/courses/{c}/settings"
-PATH_SYLLABUS = "/courses/{c}/assignments/syllabus"
+PATH_ASSIGNMENTS = "/courses/{c}/assignments"
 PATH_EDIT = "/courses/{c}/assignments/{a}/edit"
 SIS_INPUT_ID = "course_sis_source_id"
 RE_COURSE = re.compile(r"^/courses/(\d+)/?$")
@@ -166,6 +171,47 @@ def parse_courses(html):
     return out
 
 
+def shift(base, over):
+    """(days later than base, whether it is later) for two ISO date strings; either may be missing.
+    A date set where the assignment has none counts as later but has no number of days."""
+    if not over:
+        return None, False
+    if not base:
+        return None, True
+    try:
+        d = (datetime.fromisoformat(over.replace("Z", "+00:00"))
+             - datetime.fromisoformat(base.replace("Z", "+00:00"))).total_seconds() / 86400
+    except ValueError:
+        return None, False
+    return round(d, 2), d > 0
+
+
+def extension_rows(course, aid, title, env):
+    """One row per student on each individual-student override of an assignment, set against the
+    assignment's own dates. Section and group overrides, and 'unassign' ones, are not extensions."""
+    a = env.get("ASSIGNMENT") or {}
+    rows = []
+    for o in env.get("ASSIGNMENT_OVERRIDES") or []:
+        ids = o.get("student_ids") or []
+        if not ids or o.get("unassign_item"):
+            continue
+        names = {s.get("id"): s.get("name", "") for s in o.get("students") or [] if isinstance(s, dict)}
+        due_days, due_later = shift(a.get("due_at"), o.get("due_at"))
+        lock_days, lock_later = shift(a.get("lock_at"), o.get("lock_at"))
+        for sid in ids:
+            rows.append({
+                "course_id": course["id"], "course_name": course["name"],
+                "assignment_id": aid, "assignment_title": title,
+                "override_id": o.get("id") or "", "shared_with": len(ids),
+                "student_canvas_id": sid, "student_name": names.get(sid, ""),
+                "base_due": a.get("due_at") or "", "due": o.get("due_at") or "", "due_days": "" if due_days is None else due_days,
+                "base_unlock": a.get("unlock_at") or "", "unlock": o.get("unlock_at") or "",
+                "base_lock": a.get("lock_at") or "", "lock": o.get("lock_at") or "",
+                "lock_days": "" if lock_days is None else lock_days,
+                "is_extension": due_later or lock_later})
+    return rows
+
+
 def link_ids(s, pattern):
     """{id: text} for links whose path matches pattern, first sighting wins."""
     out = {}
@@ -231,6 +277,10 @@ def log(msg):
 
 
 # ---- browser work (runs on the main thread) ------------------------------------
+FETCH_MANY_JS = """async (ps) => Promise.all(ps.map(async (p) => {
+  const r = await fetch(p, {credentials: 'same-origin', headers: {Accept: 'text/html'}});
+  return {status: r.status, url: r.url, text: await r.text()};
+}))"""
 FETCH_JS = """async (p) => {
   const r = await fetch(p, {credentials: 'same-origin', headers: {Accept: 'text/html'}});
   return {status: r.status, url: r.url, text: await r.text()};
@@ -253,6 +303,27 @@ class Reader:
         if r["status"] != 200:
             raise RuntimeError(f"{path}: HTTP {r['status']}")
         return r["text"]
+
+    def get_many(self, paths, at_once=EDIT_AT_ONCE):
+        """Several pages, a few at a time (Canvas takes seconds to draw an edit page, so waiting for one
+        after another is slow). Same rules as get(); returns the texts in order."""
+        paths = list(paths)
+        for path in paths:
+            if not path.startswith("/") or "/api/" in path:
+                raise ValueError("Refusing path: " + path)
+        out = []
+        for i in range(0, len(paths), at_once):
+            if urlparse(self.page.url).netloc != self.host:
+                raise RuntimeError("The browser tab is not on Canvas. Log in first, then retry.")
+            for path, r in zip(paths[i:i + at_once], self.page.evaluate(FETCH_MANY_JS, paths[i:i + at_once])):
+                if urlparse(r["url"]).netloc != self.host or "/login" in urlparse(r["url"]).path:
+                    raise RuntimeError("Not logged in to Canvas (redirected to sign-in).")
+                if r["status"] != 200:
+                    raise RuntimeError(f"{path}: HTTP {r['status']}")
+                out.append(r["text"])
+            if i + at_once < len(paths):
+                self.pause()
+        return out
 
     def pause(self):
         self.page.wait_for_timeout(PAUSE_MS)
@@ -518,62 +589,84 @@ def refresh_courses(rd):
             COURSES["refreshing"] = False
 
 
-def sweep(rd):
-    rows = []
+JS_ASSIGNMENT_LINKS = """() => [...document.querySelectorAll('a[href*="/assignments/"]')].map(a => {
+  const row = a.closest('.ig-row, li.assignment, li');
+  return [a.getAttribute('href'), a.textContent.trim(), /multiple/i.test(row ? row.innerText : '')]; })"""
+RE_ASSIGNMENT_HREF = re.compile(r"/courses/\d+/assignments/(\d+)$")                # a plain assignment link, relative or full
+RE_NEW_QUIZ = re.compile(r"/courses/\d+/assignments/(\d+)/edit\?quiz_lti")           # New Quizzes are quizzes: out of scope
+
+
+def list_assignments(rd, tab, cid):
+    """{assignment id: {title, multi}} for a course; multi: Canvas shows "Multiple Dates" on it (it has overrides). Canvas draws that list with JavaScript, so let it render
+    on the ordinary /assignments page in a spare tab and read the links (no /api/ request from here)."""
+    env = extract_env(rd.get(PATH_ASSIGNMENTS.format(c=cid))) or {}
+    if env.get("HAS_ASSIGNMENTS") is False:
+        return {}                                   # Canvas says there are none: skip the wait
+    tab.goto(f"{rd.base}{PATH_ASSIGNMENTS.format(c=cid)}", wait_until="domcontentloaded")
     try:
-        log("Reading course list...")
-        courses = link_ids(scan(rd.get(PATH_COURSES)), RE_COURSE)
+        tab.wait_for_selector('a[href*="/assignments/"]', timeout=10000)
+    except Exception:
+        return {}
+    # the rows draw first and their dates ("Multiple Dates") a moment later: wait until the list stops changing
+    size = -1
+    for _ in range(20):
+        now = tab.evaluate("() => [...document.querySelectorAll('.ig-row, li.assignment')].reduce((n, r) => n + r.innerText.length, 0)")
+        if now == size and now > 0:
+            break
+        size = now
+        tab.wait_for_timeout(500)
+    links = tab.evaluate(JS_ASSIGNMENT_LINKS)
+    quizzes = {m.group(1) for href, _, _ in links for m in [RE_NEW_QUIZ.search(href or "")] if m}
+    found = {}
+    for href, text, multi in links:
+        m = RE_ASSIGNMENT_HREF.search(href or "")
+        if m and m.group(1) not in quizzes:
+            old = found.get(m.group(1), {"title": "", "multi": False})
+            found[m.group(1)] = {"title": max(old["title"], " ".join(text.split()), key=len),
+                                 "multi": old["multi"] or multi}
+    return found
+
+
+def sweep(rd):
+    """Individual-student overrides in every course inside the saved limit (your own and admin ones),
+    one row per student, each set against the assignment's own dates."""
+    rows, tab = [], None
+    try:
         with LOCK:
-            scope = {k: list(v) for k, v in SCOPE.items()}
-        if scope["codes"] or scope["terms"]:                      # the saved scope: only look at the courses you limited yourself to
-            listed = len(courses)
-            courses = {cid: name for cid, name in courses.items() if in_scope({"name": name}, scope)}
-            log(f"Scope on: {len(courses)} of {listed} courses.")
-        log(f"{len(courses)} courses listed. Checking SIS IDs...")
-        matched = []
-        for cid, name in courses.items():
+            limited = bool(SCOPE["codes"] or SCOPE["terms"])
+        if not limited:
+            return log("Set a limit first (Courses tab), so only the courses you care about are swept.")
+        courses = courses_payload()["list"]
+        log(f"Sweeping {len(courses)} courses inside your limit...")
+        tab = rd.page.context.new_page()
+        done = 0
+        for i, course in enumerate(courses, 1):
             if STOP.is_set():
                 return log("Stopped.")
             rd.pause()
+            before = len(rows)
             try:
-                sis = scan(rd.get(PATH_SETTINGS.format(c=cid))).inputs.get(SIS_INPUT_ID, "")
-            except RuntimeError as e:
-                log(f"  skip {cid}: {e}")
+                assignments = list_assignments(rd, tab, course["id"])
+                todo = {a: i for a, i in assignments.items() if i["multi"] or not ONLY_MULTIPLE_DATES}
+                for j in range(0, len(todo), EDIT_AT_ONCE * 2):
+                    if STOP.is_set():
+                        return log("Stopped.")
+                    batch = list(todo)[j:j + EDIT_AT_ONCE * 2]
+                    pages = rd.get_many(PATH_EDIT.format(c=course["id"], a=a) for a in batch)
+                    for aid, html in zip(batch, pages):
+                        rows += extension_rows(course, aid, todo[aid]["title"], extract_env(html) or {})
+                    rd.pause()
+            except (RuntimeError, ValueError) as e:
+                log(f"  skip {course['name'][:40]}: {e}")
                 continue
-            if match_sis(sis):
-                matched.append((cid, name, sis))
-        log(f"{len(matched)} matching courses.")
-
-        for cid, cname, sis in matched:
-            log(f"{sis}: {cname}")
-            rd.pause()
-            try:
-                assignments = link_ids(scan(rd.get(PATH_SYLLABUS.format(c=cid))), RE_ASSIGNMENT)
-            except RuntimeError as e:
-                log(f"  cannot list assignments: {e}")
-                continue
-            for aid, title in assignments.items():
-                if STOP.is_set():
-                    return log("Stopped.")
-                rd.pause()
-                try:
-                    env = extract_env(rd.get(PATH_EDIT.format(c=cid, a=aid))) or {}
-                except RuntimeError as e:
-                    log(f"  {title}: {e}")
-                    continue
-                for o in env.get("ASSIGNMENT_OVERRIDES") or []:
-                    students = o.get("student_ids") or []
-                    if not students:       # individual-student overrides only
-                        continue
-                    rows.append({
-                        "course_id": cid, "course_name": cname, "sis_id": sis,
-                        "assignment_id": aid, "assignment_title": title,
-                        "override_title": o.get("title") or "", "student_count": len(students),
-                        "student_ids": " ".join(map(str, students)),
-                        "due_at": o.get("due_at") or "", "unlock_at": o.get("unlock_at") or "",
-                        "lock_at": o.get("lock_at") or ""})
-        log(f"Done. {len(rows)} individual overrides found.")
+            done += 1
+            log(f"[{i}/{len(courses)}] {course['name'][:44]}: {len(assignments)} assignments, "
+                f"{len(todo)} with overrides, {len({r['override_id'] for r in rows[before:]})} individual")
+        ext = sum(1 for r in rows if r["is_extension"])
+        log(f"Done. {done} courses read; {len(rows)} student rows ({ext} later than the assignment's own dates).")
     finally:
+        if tab:
+            tab.close()
         if rows:
             DATA.mkdir(exist_ok=True)
             with RESULTS.open("w", newline="", encoding="utf-8") as f:

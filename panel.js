@@ -64,15 +64,11 @@
     .item .sb { font-size: 13.5px; color: #8a8a8a; }
     .none { color: #8a8a8a; font-size: 15px; margin: 0; padding: 6px 0; }
     .none:empty { display: none; }
-    .admin { border-top: 1px solid #e6e6e6; margin: 0 -18px; padding: 8px 0 4px; }
-    .alab { margin: 0 18px 4px; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; }
-    .alist { list-style: none; margin: 0; padding: 0; max-height: 24vh; overflow-y: auto; }
-    .alist .item { padding-top: 3px; padding-bottom: 3px; }
-    .alist .nm { font-size: 16px; }
+    .alab { margin: 12px 0 4px; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; }
     .sb:empty { display: none; }
     .limiton { margin: 0 0 6px; font-size: 14px; color: #1a1a1a; overflow-wrap: anywhere; }
     .limiton:empty { display: none; }
-    .adminline { margin: 0 0 8px; font-size: 14px; color: #8a8a8a; }
+    .adminline { margin: 0 0 12px; font-size: 14px; color: #8a8a8a; }
     .adminline:empty { display: none; }
     .adminline .lnk { font-size: 14px; margin: 0; }
     .limited { margin: 4px 0 10px; }
@@ -174,16 +170,9 @@
     const list = el('ul', '', [], 'list');
     list.setAttribute('role', 'listbox');
     const noneEl = el('p', '', [], 'none');
-    const alist = el('ul', '', [], 'alist');         // admin accounts: search every course in one
-    alist.setAttribute('role', 'listbox');
-    const alab = el('p', '', [], 'alab');
-    const admin = el('div', '', [alab, alist], 'admin');
     // limit: a code filter and a term filter; commas inside one mean "or", and a course must pass both
     const limitB = btn('Limit', () => toggleLimit(), 'lnk');
     const limitOn = el('p', '', [], 'limiton');
-    const adminB = btn('Find admin courses', () => { finding = true; showMeta(); call('admin').then(applyCourses); }, 'lnk');
-    const adminNote = el('span');
-    const adminLine = el('p', '', [adminNote, adminB], 'adminline');
     const field = (label, placeholder) => {
       const i = el('input', '', [], 'limitbox');
       i.type = 'text'; i.placeholder = placeholder; i.spellcheck = false; i.autocomplete = 'off';
@@ -204,11 +193,27 @@
       el('p', 'Commas mean \u201cor\u201d. Code matches the course code only (BIOS101), term the year (202627 or 2026-27).', [], 'hint'),
       codeL, termL, el('div', '', [applyB, noLimitB], 'row')], 'limited');
     limitEd.hidden = true;
-    const find = el('div', '', [search, el('p', '', [metaText, refreshB, limitB], 'meta'), limitOn, adminLine, limitEd, list, noneEl, admin], 'find');
+    const find = el('div', '', [search, el('p', '', [metaText, refreshB, limitB], 'meta'), limitOn, limitEd, list, noneEl], 'find');
+
+    // admin view: only for people Canvas shows admin accounts to (the tab stays hidden otherwise)
+    const asearch = el('input', '', [], 'search');
+    asearch.type = 'text'; asearch.placeholder = 'Search every course in an account'; asearch.autocomplete = 'off';
+    asearch.spellcheck = false;
+    asearch.setAttribute('aria-label', 'Search every course in an account');
+    const alist = el('ul', '', [], 'list');
+    alist.setAttribute('role', 'listbox');
+    const adminB = btn('Find admin courses', () => { finding = true; showMeta(); call('admin').then(applyCourses); }, 'lnk');
+    const adminNote = el('span');
+    const adminLine = el('p', '', [adminNote, adminB], 'adminline');
+    const alab = el('p', '', [], 'alab');
+    const adminView = el('div', '', [
+      el('p', 'Admin', [], 'eyebrow'),
+      el('p', 'Courses you administer but are not enrolled on.', [], 'hint'),
+      adminLine, asearch, alab, alist], 'find');
 
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
-    let accounts = [], entries = [];      // entries: everything selectable, your courses first, then the admin accounts
+    let accounts = [], entries = [], aentries = [], asel = 0;   // entries: what the course list shows; aentries: the admin accounts
     let finding = false, note = '', adminCount = 0, adminFor = '';   // the search of your admin accounts
     let scope = {codes: [], terms: []}, total = 0;   // the saved limit, and how many courses there are without it
     const limited = () => scope.codes.length > 0 || scope.terms.length > 0;
@@ -254,20 +259,39 @@
       limitB.textContent = limited() ? 'Limit: on' : 'Limit';
       limitOn.textContent = limited() ? 'Only ' + describe() : '';
       const now = describe().replace(/\s+/g, ' ');
-      adminLine.hidden = !limited() || !accounts.length;
-      adminB.hidden = finding;
+      adminB.hidden = finding || !limited();
       adminB.textContent = adminCount ? 'Search again' : 'Find admin courses';
       adminNote.textContent = finding ? (note || 'Searching your admin accounts...') + ' '
         : adminCount ? adminCount + ' more from your admin accounts' + (adminFor && adminFor !== now ? ' (limit changed since)' : '') + '. '
-        : 'Courses you administer but are not on. ';
+        : limited() ? 'None read yet. ' : 'Set a limit in Courses first, then read the matching admin courses. ';
     };
     const go = (entry, newTab) => {
       if (newTab) window.open(entry.url, '_blank', 'noopener'); else location.href = entry.url;
     };
     const hilite = (scroll) => {
-      [...list.children, ...alist.children].forEach((li, i) => li.classList.toggle('on', i === sel));
-      const li = [...list.children, ...alist.children][sel];
-      if (scroll && li) li.scrollIntoView({block: 'nearest'});
+      [...list.children].forEach((li, i) => li.classList.toggle('on', i === sel));
+      if (scroll && list.children[sel]) list.children[sel].scrollIntoView({block: 'nearest'});
+    };
+    const ahilite = (scroll) => {
+      [...alist.children].forEach((li, i) => li.classList.toggle('on', i === asel));
+      if (scroll && alist.children[asel]) alist.children[asel].scrollIntoView({block: 'nearest'});
+    };
+    // Canvas's own admin search page does the looking; we only send it your words
+    const renderAccounts = () => {
+      const raw = asearch.value.trim();
+      aentries = accounts.map(a => ({name: a.name,
+        sub: raw ? 'Search \u201c' + raw + '\u201d in every course here' : 'Browse every course here',
+        url: '/accounts/' + a.id + (raw ? '?search_term=' + encodeURIComponent(raw) : '')}));
+      asel = Math.min(asel, Math.max(0, aentries.length - 1));
+      alist.replaceChildren(...aentries.map((e, i) => {
+        const li = el('li', '', [el('div', e.name, [], 'nm'), el('div', e.sub, [], 'sb')], 'item');
+        li.setAttribute('role', 'option');
+        li.onclick = (ev) => go(e, ev.ctrlKey || ev.metaKey || ev.shiftKey);
+        li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && asel !== i) { asel = i; ahilite(false); } };
+        return li;
+      }));
+      alab.textContent = aentries.length ? 'Search all of Canvas\u2019s courses in' : '';
+      ahilite(false);
     };
     const render = () => {
       const raw = search.value.trim();
@@ -284,12 +308,7 @@
         name: c.name, url: '/courses/' + c.id,
         sub: [c.term.replace(' Academic Year', ''), c.role !== 'Teacher' ? c.role : '',
               c.pub ? '' : 'unpublished', c.id === here ? 'you are here' : ''].filter(Boolean).join(' \u00b7 ')})));
-      // Canvas's own admin search page does the looking; we only send it your words
-      const theirs = accounts.map(a => ({
-        name: a.name, sub: '', url: '/accounts/' + a.id + (raw ? '?search_term=' + encodeURIComponent(raw) : '')}));
-      alab.textContent = raw ? 'Not in your list? Search \u201c' + raw + '\u201d in every course of'
-                             : 'Not in your list? Browse every course of';
-      entries = mine.concat(theirs);
+      entries = mine;
       sel = Math.min(sel, Math.max(0, entries.length - 1));
       const build = (e, i) => {
         const li = el('li', '', [el('div', e.name, [], 'nm'), el('div', e.sub, [], 'sb')], 'item');
@@ -300,8 +319,6 @@
         return li;
       };
       list.replaceChildren(...mine.map((e, i) => build(e, i)));
-      alist.replaceChildren(...theirs.map((e, i) => build(e, mine.length + i)));
-      admin.hidden = !theirs.length;
       noneEl.textContent = !mine.length ? (all.length ? 'No course in your list matches.' : '')
         : matched > shown.length ? (matched - shown.length) + ' more in your list. Keep typing.' : '';
       hilite(false);
@@ -312,6 +329,7 @@
       if (!r) return;
       all = r.list.map(prep); cv = r.version; updated = r.updated; refreshing = r.refreshing;
       accounts = r.accounts || [];
+      renderAccounts(); paint();
       scope = r.scope || {codes: [], terms: []}; total = r.total || all.length;
       adminCount = r.admin || 0; adminFor = r.admin_for || ''; finding = !!r.finding;
       render();
@@ -325,27 +343,42 @@
       else if (e.key === 'Enter' && entries[sel]) go(entries[sel], e.ctrlKey || e.metaKey || e.shiftKey);
       else if (e.key === 'Escape') { if (search.value) { search.value = ''; sel = 0; render(); } else search.blur(); }
     });
+    asearch.addEventListener('input', () => { asel = 0; renderAccounts(); });
+    asearch.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'ArrowDown') { asel = Math.min(asel + 1, aentries.length - 1); ahilite(true); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { asel = Math.max(asel - 1, 0); ahilite(true); e.preventDefault(); }
+      else if (e.key === 'Enter' && aentries[asel]) go(aentries[asel], e.ctrlKey || e.metaKey || e.shiftKey);
+      else if (e.key === 'Escape') { if (asearch.value) { asearch.value = ''; asel = 0; renderAccounts(); } else asearch.blur(); }
+    });
+    asearch.addEventListener('keyup', (e) => e.stopPropagation());
+    asearch.addEventListener('keypress', (e) => e.stopPropagation());
     search.addEventListener('keyup', (e) => e.stopPropagation());
     search.addEventListener('keypress', (e) => e.stopPropagation());
 
     const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
     const navWork = btn('Audit', () => setView('work'), '');
-    const nav = el('div', '', [navFind, navWork], 'nav');
+    const navAdmin = btn('Admin', () => { setView('admin'); setTimeout(() => asearch.focus(), 0); }, '');
+    const nav = el('div', '', [navFind, navAdmin, navWork], 'nav');
 
     const foot = el('div', 'Read-only. Nothing leaves this machine.', [], 'foot');
-    const box = el('div', '', [bar, nav, landing, find, work, foot], 'box');
+    const box = el('div', '', [bar, nav, landing, find, adminView, work, foot], 'box');
     root.appendChild(box);
 
     let open = sessionStorage.getItem('audit_open') !== '0';
     let view = sessionStorage.getItem('audit_view') || 'landing';
     const paint = () => {
       box.classList.toggle('closed', !open);
-      landing.hidden = !(open && view === 'landing');
-      find.hidden = !(open && view === 'find');
-      work.hidden = !(open && view === 'work');
-      nav.hidden = !(open && view !== 'landing');
-      navFind.classList.toggle('on', view === 'find');
-      navWork.classList.toggle('on', view === 'work');
+      const v = view === 'admin' && !accounts.length ? 'find' : view;    // no admin accounts: no Admin view
+      landing.hidden = !(open && v === 'landing');
+      find.hidden = !(open && v === 'find');
+      adminView.hidden = !(open && v === 'admin');
+      work.hidden = !(open && v === 'work');
+      nav.hidden = !(open && v !== 'landing');
+      navAdmin.hidden = !accounts.length;
+      navFind.classList.toggle('on', v === 'find');
+      navAdmin.classList.toggle('on', v === 'admin');
+      navWork.classList.toggle('on', v === 'work');
       foot.hidden = !open;
       arrow.textContent = open ? '\u00bb' : '\u00ab';
       bar.title = open ? 'Fold the panel' : 'Open Lighthouse';

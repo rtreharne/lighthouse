@@ -168,6 +168,33 @@ class Tests(unittest.TestCase):
             audit.COURSES.clear(); audit.COURSES.update(old[0])
             audit.SCOPE.clear(); audit.SCOPE.update(old[1])
 
+    def test_extension_rows(self):
+        course = {"id": "7", "name": "202627-BIOS101 - Cells"}
+        env = {"ASSIGNMENT": {"due_at": "2027-01-11T11:00:00+00:00", "lock_at": "2027-01-18T11:00:00+00:00", "unlock_at": None},
+               "ASSIGNMENT_OVERRIDES": [
+                   {"id": 1, "student_ids": [10, 11], "students": [{"id": 10, "name": "A"}, {"id": 11, "name": "B"}],
+                    "due_at": "2027-01-14T11:00:00+00:00", "lock_at": "2027-01-18T11:00:00+00:00"},
+                   {"id": 2, "student_ids": [12], "due_at": "2027-01-11T11:00:00+00:00", "lock_at": "2027-01-25T11:00:00+00:00"},
+                   {"id": 3, "student_ids": [13], "due_at": "2027-01-11T11:00:00+00:00", "lock_at": "2027-01-18T11:00:00+00:00"},
+                   {"id": 4, "student_ids": [14], "unassign_item": True, "due_at": "2027-02-01T11:00:00+00:00"},
+                   {"id": 5, "course_section_id": 9, "due_at": "2027-02-01T11:00:00+00:00"}]}
+        rows = audit.extension_rows(course, "55", "Essay", env)
+        self.assertEqual([r["student_canvas_id"] for r in rows], [10, 11, 12, 13])      # no section or unassign rows
+        self.assertEqual([r["is_extension"] for r in rows], [True, True, True, False])
+        self.assertEqual((rows[0]["due_days"], rows[0]["lock_days"], rows[0]["shared_with"]), (3.0, 0.0, 2))
+        self.assertEqual((rows[0]["student_name"], rows[2]["student_name"], rows[2]["lock_days"]), ("A", "", 7.0))
+        self.assertEqual(set(rows[0]), set(audit.COLUMNS))
+        self.assertEqual(audit.shift(None, "2027-01-01T00:00:00Z"), (None, True))       # no base date: new date, no days
+        self.assertEqual(audit.shift("2027-01-02T00:00:00Z", "2027-01-01T00:00:00Z"), (-1.0, False))
+        self.assertEqual(audit.shift("x", "y"), (None, False))
+
+    def test_get_many_refuses_api(self):
+        rd = audit.Reader(None, "https://canvas.example.ac.uk")
+        with self.assertRaises(ValueError):
+            rd.get_many(["/courses/1/assignments/2/edit", "/api/v1/courses"])
+        with self.assertRaises(ValueError):
+            rd.get_many(["https://elsewhere.example/x"])
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

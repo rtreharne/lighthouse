@@ -1,7 +1,7 @@
 # Lighthouse
 
-Read-only. Lists individual-student assignment overrides (extensions) across your
-Canvas courses whose SIS ID matches `BIOSX-20YZ` (X 101-399, Z = Y + 1).
+Read-only. Lists individual-student assignment overrides (extensions) across the courses
+inside your saved limit (see Limit below), including admin courses you are not enrolled on.
 
 - Opens its own Chrome window (separate profile in `data/profile/`); you log in
   to Canvas yourself (SSO + MFA). Nothing is installed in your normal Chrome.
@@ -23,8 +23,9 @@ started it falls back to Playwright's Chromium (`.venv\Scripts\playwright instal
 
 Log in to Canvas in the browser window; the panel appears on Canvas pages. Then:
 **Probe this page** (shows what a page exposes: keys only, no student data),
-**Run sweep**, **Stop**, **Download CSV**, **Clear results**. Stay on the tab while
-a sweep runs. Closing the window ends the program.
+**Run sweep** (needs a limit first), **Stop**, **Download CSV**, **Clear results**. Stay on the tab while
+a sweep runs. It opens only assignments Canvas marks "Multiple Dates" (those with overrides),
+three pages at a time: about 5 seconds a course. Closing the window ends the program.
 
 The panel opens on a landing page; **Begin** shows the controls. Click its title bar
 to fold it sideways. The typeface is Cormorant Garamond (SIL Open Font License,
@@ -40,9 +41,10 @@ Canvas page. A bare number (3+ digits) offers "Go to course N", which also works
 courses that are in nobody's list.
 
 Admin courses aren't on your `/courses` page. The tool finds the accounts you administer
-(it lets Canvas draw `/accounts` in a spare tab for a few seconds and reads the links) and
-lists them under the results. Choose one and Canvas's own admin search opens with your
-words filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
+(it lets Canvas draw `/accounts` in a spare tab for a few seconds and reads the links). If
+there are any, an **Admin** tab appears; if there are none, the tab is not shown at all.
+It lists your accounts: type your words and choose one, and Canvas's own admin search opens
+with them filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
 
 **Limit** (next to Refresh) narrows everything to the courses you care about, with two
 separate filters. **Code** (`BIOS, LIFE`) matches the course code only, i.e. what follows the
@@ -52,7 +54,7 @@ mean "or"; a course must pass both filters (either may be empty). It is saved in
 `data/scope.json`, applies to the switcher and to **Run sweep** (which then only visits those
 courses), and **Show all** removes it. Admin-account search is unaffected.
 
-**Find admin courses** (appears under the limit once one is set) adds the courses of your
+**Find admin courses** (in the Admin tab; it needs a limit set in Courses first) adds the courses of your
 admin accounts that match the limit, including ones you are not enrolled on, to the
 switcher (marked "Admin"). For each account it opens Canvas's own admin course search in a
 spare tab, searching for the term (or the code words if there is no term), reads every page
