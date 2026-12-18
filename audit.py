@@ -270,6 +270,10 @@ COURSES = {"list": [], "updated": 0, "version": 0, "refreshing": False,
            "finding": False, "note": ""}   # a search of the accounts is running, and where it has got to
 STUDENTS_FILE = DATA / "students.json"
 STUDENTS = {"courses": {}, "updated": 0, "version": 0, "reading": False, "note": "", "by_id": {}}
+ASSIGN_FILE = DATA / "assignments.json"              # every assignment with a deadline, per course (no student data)
+ASSIGN = {"courses": {}, "updated": 0, "version": 0, "reading": False, "note": ""}
+ASSIGN_MAX_AGE = 24 * 3600                          # a course read within a day is not read again
+ASSIGN_HITS = 60
 STUDENT_MAX_SCROLLS = 60          # People page scrolls per course (50 people each)
 STUDENTS_MAX_AGE = 24 * 3600      # a course read more recently than this is not read again
 ADMIN_MAX_PAGES = 100             # admin search pages read per account and search word (15 courses a page)
@@ -771,20 +775,23 @@ def refresh_courses(rd):
 
 JS_ASSIGNMENT_LINKS = """() => [...document.querySelectorAll('a[href*="/assignments/"]')].map(a => {
   const row = a.closest('.ig-row, li.assignment, li');
-  return [a.getAttribute('href'), a.textContent.trim(), /multiple/i.test(row ? row.innerText : '')]; })"""
+  const t = row && row.querySelector('.assignment-date-due time[datetime]');
+  return [a.getAttribute('href'), a.textContent.trim(), /multiple/i.test(row ? row.innerText : ''),
+          !!(row && row.querySelector('.icon-quiz')), t ? t.getAttribute('datetime') : '']; })"""
 RE_ASSIGNMENT_HREF = re.compile(r"/courses/\d+/assignments/(\d+)$")                # a plain assignment link, relative or full
 RE_NEW_QUIZ = re.compile(r"/courses/\d+/assignments/(\d+)/edit\?quiz_lti")           # New Quizzes are quizzes: out of scope
 
 
 def list_assignments(rd, tab, cid):
-    """{assignment id: {title, multi}} for a course; multi: Canvas shows "Multiple Dates" on it (it has overrides). Canvas draws that list with JavaScript, so let it render
+    """{assignment id: {title, multi, due}} for a course, quizzes left out; multi: Canvas shows "Multiple Dates" on it (it has overrides);
+    due: its own due date (ISO, UTC) or "". Canvas draws that list with JavaScript, so let it render
     on the ordinary /assignments page in a spare tab and read the links (no /api/ request from here)."""
     env = extract_env(rd.get(PATH_ASSIGNMENTS.format(c=cid))) or {}
     if env.get("HAS_ASSIGNMENTS") is False:
         return {}                                   # Canvas says there are none: skip the wait
     tab.goto(f"{rd.base}{PATH_ASSIGNMENTS.format(c=cid)}", wait_until="domcontentloaded")
     try:
-        tab.wait_for_selector('a[href*="/assignments/"]', timeout=10000)
+        tab.wait_for_selector(".ig-row", timeout=10000)       # not the first assignment link: that can be a hidden Syllabus link
     except Exception:
         return {}
     # the rows draw first and their dates ("Multiple Dates") a moment later: wait until the list stops changing
@@ -796,15 +803,115 @@ def list_assignments(rd, tab, cid):
         size = now
         tab.wait_for_timeout(500)
     links = tab.evaluate(JS_ASSIGNMENT_LINKS)
-    quizzes = {m.group(1) for href, _, _ in links for m in [RE_NEW_QUIZ.search(href or "")] if m}
+    quizzes = {m.group(1) for href, _, _, _, _ in links for m in [RE_NEW_QUIZ.search(href or "")] if m}
+    quizzes |= {m.group(1) for href, _, _, quiz, _ in links if quiz for m in [RE_ASSIGNMENT_HREF.search(href or "")] if m}
     found = {}
-    for href, text, multi in links:
+    for href, text, multi, _, due in links:
         m = RE_ASSIGNMENT_HREF.search(href or "")
         if m and m.group(1) not in quizzes:
-            old = found.get(m.group(1), {"title": "", "multi": False})
+            old = found.get(m.group(1), {"title": "", "multi": False, "due": ""})
             found[m.group(1)] = {"title": max(old["title"], " ".join(text.split()), key=len),
-                                 "multi": old["multi"] or multi}
+                                 "multi": old["multi"] or multi, "due": old["due"] or due}
     return found
+
+
+def deadline_rows(found):
+    """The assignments of one course that have a deadline (a due date, or several), as stored."""
+    return sorted(({"id": a, "title": i["title"], "due": i.get("due", ""), "multi": i["multi"]}
+                   for a, i in found.items() if i.get("due") or i["multi"]), key=lambda r: (r["due"] or "~", r["title"]))
+
+
+def store_assignments(cid, found):
+    with LOCK:
+        ASSIGN["courses"][cid] = {"read": time.time(), "assignments": deadline_rows(found)}
+        ASSIGN.update(updated=time.time(), version=ASSIGN["version"] + 1)
+
+
+def load_assignments():
+    try:
+        d = json.loads(ASSIGN_FILE.read_text(encoding="utf-8"))
+        with LOCK:
+            ASSIGN.update(courses=d["courses"], updated=d["updated"], version=int(time.time()))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+
+
+def save_assignments():
+    with LOCK:
+        d = {"updated": ASSIGN["updated"], "courses": ASSIGN["courses"]}
+    DATA.mkdir(exist_ok=True)
+    ASSIGN_FILE.write_text(json.dumps(d), encoding="utf-8")
+
+
+def find_assignments(query="", limit=ASSIGN_HITS, now=None):
+    """Assignments with deadlines in the courses inside the limit whose title or course name has every word of the query:
+    coming deadlines first (soonest first), then past ones (latest first), then those with several dates and none of their own."""
+    words = query.lower().split()
+    now = now or datetime.utcnow().strftime("%Y-%m-%dT%H:%M")
+    courses = {c["id"]: c["name"] for c in courses_payload()["list"]}
+    with LOCK:
+        stored = {cid: v["assignments"] for cid, v in ASSIGN["courses"].items() if cid in courses}
+    total, upcoming, past, rest = 0, [], [], []
+    for cid, items in stored.items():
+        for a in items:
+            total += 1
+            if all(w in (a["title"] + " " + courses[cid]).lower() for w in words):
+                h = {"course_id": cid, "course_name": courses[cid], "id": a["id"], "title": a["title"],
+                     "due": a["due"], "multi": a["multi"]}
+                (rest if not a["due"] else upcoming if a["due"][:16] >= now else past).append(h)
+    upcoming.sort(key=lambda h: (h["due"], h["title"]))
+    past.sort(key=lambda h: (h["due"], h["title"]), reverse=True)
+    matches = upcoming + past + rest
+    return {"hits": matches[:limit], "matches": len(matches), "assignments": total, "read_courses": len(stored)}
+
+
+def assignments_payload(query=""):
+    p = find_assignments(query)
+    with LOCK:
+        p.update(updated=ASSIGN["updated"], reading=ASSIGN["reading"], note=ASSIGN["note"], version=ASSIGN["version"])
+    return p
+
+
+def read_assignments(rd):
+    """The deadlines of every course inside the saved limit into data/assignments.json (courses read in the last day are
+    skipped, so a stopped run carries on where it left off). The rendered /assignments page only: no /api/ request."""
+    try:
+        with LOCK:
+            limited = bool(SCOPE["codes"] or SCOPE["terms"])
+        if not limited:
+            return log("Set a limit first (Courses tab), so only the courses you care about are read.")
+        courses = courses_payload()["list"]
+        log(f"Reading the assignments of {len(courses)} courses...")
+        tab, done = rd.page.context.new_page(), 0
+        try:
+            for i, course in enumerate(courses, 1):
+                if STOP.is_set():
+                    return log("Stopped. What was read is kept.")
+                with LOCK:
+                    entry = ASSIGN["courses"].get(course["id"])
+                    ASSIGN["note"] = f"{i}/{len(courses)} {course['name'][:34]}"
+                if entry and entry["assignments"] and time.time() - entry["read"] < ASSIGN_MAX_AGE:    # an empty read is tried again
+                    continue
+                rd.pause()
+                try:
+                    found = list_assignments(rd, tab, course["id"])
+                except Exception as e:
+                    log(f"  skip {course['name'][:40]}: {e}")
+                    continue
+                store_assignments(course["id"], found)
+                done += 1
+                if done % 5 == 0:
+                    save_assignments()
+                log(f"[{i}/{len(courses)}] {course['name'][:44]}: {len(found)} assignments, {len(deadline_rows(found))} with a deadline")
+        finally:
+            tab.close()
+        save_assignments()
+        with LOCK:
+            total = sum(len(v["assignments"]) for v in ASSIGN["courses"].values())
+        log(f"Done. {done} courses read; {total} assignments with a deadline in all.")
+    finally:
+        with LOCK:
+            ASSIGN.update(reading=False, note="")
 
 
 def sweep(rd):
@@ -827,6 +934,7 @@ def sweep(rd):
             before = len(rows)
             try:
                 assignments = list_assignments(rd, tab, course["id"])
+                store_assignments(course["id"], assignments)          # the same read feeds the Assignments tab
                 todo = {a: i for a, i in assignments.items() if i["multi"] or not ONLY_MULTIPLE_DATES}
                 for j in range(0, len(todo), EDIT_AT_ONCE * 2):
                     if STOP.is_set():
@@ -847,6 +955,7 @@ def sweep(rd):
     finally:
         if tab:
             tab.close()
+        save_assignments()
         if rows:
             DATA.mkdir(exist_ok=True)
             with RESULTS.open("w", newline="", encoding="utf-8") as f:
@@ -923,9 +1032,10 @@ def install_panel(ctx, base):
                 cv, refreshing = COURSES["version"], COURSES["refreshing"]
                 finding, note = COURSES["finding"], COURSES["note"]
                 reading, snote, sv = STUDENTS["reading"], STUDENTS["note"], STUDENTS["version"]
+                areading, anote, av = ASSIGN["reading"], ASSIGN["note"], ASSIGN["version"]
             return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists(),
                     "cv": cv, "refreshing": refreshing, "finding": finding, "note": note,
-                    "reading": reading, "snote": snote, "sv": sv}
+                    "reading": reading, "snote": snote, "sv": sv, "areading": areading, "anote": anote, "av": av}
         if op in ("courses", "refresh"):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
@@ -939,7 +1049,7 @@ def install_panel(ctx, base):
             return student_detail(arg)
         if op == "students_read":
             with LOCK:
-                start = not STUDENTS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                start = not STUDENTS["reading"] and not ASSIGN["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
                 if start:
                     STUDENTS["reading"] = True
             if start:
@@ -947,6 +1057,18 @@ def install_panel(ctx, base):
             else:
                 log("Busy: wait for the current task or press Stop.")
             return students_payload()
+        if op == "assignments":
+            return assignments_payload(arg if isinstance(arg, str) else "")
+        if op == "assignments_read":
+            with LOCK:
+                start = not STUDENTS["reading"] and not ASSIGN["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if start:
+                    ASSIGN["reading"] = True
+            if start:
+                CMDS.put(("assignments", source["page"]))
+            else:
+                log("Busy: wait for the current task or press Stop.")
+            return assignments_payload()
         if op == "admin":
             with LOCK:
                 start = not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
@@ -1062,6 +1184,7 @@ def main():
     load_courses()
     load_scope()
     load_students()
+    load_assignments()
     if dev:    # lets a local test script talk to the sidebar's binding; dev mode already opens the debug port
         (DATA / "dev_token").write_text(TOKEN, encoding="utf-8")
     with sync_playwright() as p:
@@ -1108,7 +1231,7 @@ def main():
                 BUSY.set()
                 try:
                     {"probe": probe, "run": sweep, "courses": refresh_courses,
-                     "admin": find_admin_courses, "students": read_students}[cmd](Reader(tab, base))
+                     "admin": find_admin_courses, "students": read_students, "assignments": read_assignments}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:

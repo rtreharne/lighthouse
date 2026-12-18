@@ -242,6 +242,26 @@ class Tests(unittest.TestCase):
             audit.RESULTS = old[0]
             audit.STUDENTS.clear(); audit.STUDENTS.update(old[1])
 
+    def test_assignment_index(self):
+        found = {"1": {"title": "Essay", "multi": False, "due": "2027-01-12T16:00:00.000Z"},
+                 "2": {"title": "Old report", "multi": False, "due": "2020-01-01T10:00:00.000Z"},
+                 "3": {"title": "Group task", "multi": True, "due": ""},
+                 "4": {"title": "No deadline", "multi": False, "due": ""}}
+        rows = audit.deadline_rows(found)
+        self.assertEqual([r["id"] for r in rows], ["2", "1", "3"])          # no deadline dropped; dated first, oldest first
+        old_cp, old_a = audit.courses_payload, dict(audit.ASSIGN)
+        try:
+            audit.courses_payload = lambda: {"list": [{"id": "7", "name": "BIOS1 Skills"}]}
+            audit.ASSIGN.update(courses={"7": {"read": 0, "assignments": rows}, "8": {"read": 0, "assignments": rows}})
+            r = audit.find_assignments("", now="2026-12-18T00:00")
+            self.assertEqual([h["id"] for h in r["hits"]], ["1", "2", "3"])    # coming, then past, then undated; course 8 is outside the limit
+            self.assertEqual((r["assignments"], r["read_courses"]), (3, 1))
+            self.assertEqual([h["id"] for h in audit.find_assignments("bios1 essay")["hits"]], ["1"])   # words match title or course
+            self.assertEqual(audit.find_assignments("nothing")["hits"], [])
+        finally:
+            audit.courses_payload = old_cp
+            audit.ASSIGN.clear(); audit.ASSIGN.update(old_a)
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

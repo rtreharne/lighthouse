@@ -52,6 +52,15 @@ The expand button (arrows, top right of the sidebar) makes Lighthouse fill the w
 Canvas page behind it; press it again, or Esc outside a text box, to go back to the sidebar. In full page
 mode the Students tab shows the results on the left and the chosen student's page on the right.
 
+## Assignments
+
+The **Assignments** tab lists every assignment with a deadline in the courses inside your limit, quizzes left
+out. Press **Read assignments** (it needs a limit first): each course's ordinary Assignments page is rendered in
+a spare tab and its due dates are read. Then type part of a title or course to narrow the list; coming deadlines
+come first (soonest first), then past ones, then assignments that only have several dates ("multiple dates").
+Enter or a click opens the assignment in a new tab. A sweep (Audit tab) refreshes the same list as it goes. The
+list is `data/assignments.json` (no student data, but still git-ignored). Courses read in the last day are skipped.
+
 ## Students
 
 The **Students** tab finds a student across every course inside your limit. Press **Read students**

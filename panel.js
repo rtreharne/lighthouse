@@ -47,7 +47,7 @@
     pre { margin: 0; flex: 1; min-height: 0; overflow: auto; border-left: 2px solid #1a1a1a; padding: 4px 0 4px 12px;
           white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #1a1a1a; }
     .foot { padding: 12px 16px; border-top: 1px solid #e6e6e6; font-size: 14px; color: #8a8a8a; }
-    .nav { display: flex; gap: 20px; padding: 10px 16px 0; }
+    .nav { display: flex; gap: 15px; padding: 10px 16px 0; }
     .nav button { font: inherit; font-size: 15px; color: #8a8a8a; background: none; border: 0; border-radius: 0;
                   border-bottom: 1px solid transparent; padding: 0 0 4px; cursor: pointer; }
     .nav button:hover, .nav button.on { color: #1a1a1a; }
@@ -251,11 +251,25 @@
     const snone = el('p', '', [], 'none');
     const sdetail = el('div', '', [], 'detail');
     sdetail.hidden = true;
+    // assignments view: every assignment with a deadline in the limited courses; type to narrow, open one in a new tab
+    const xsearch = el('input', '', [], 'search');
+    xsearch.type = 'text'; xsearch.placeholder = 'Assignment title or course'; xsearch.autocomplete = 'off';
+    xsearch.spellcheck = false;
+    xsearch.setAttribute('aria-label', 'Search assignments by title or course');
+    const xmetaText = el('span');
+    const xreadB = btn('Read assignments', () => { xreading = true; showXMeta(); call('assignments_read').then(applyAssignments); }, 'lnk');
+    const xlist = el('ul', '', [], 'list');
+    xlist.setAttribute('role', 'listbox');
+    const xnone = el('p', '', [], 'none');
+    const assignView = el('div', '', [
+      el('p', 'Assignments', [], 'eyebrow'), xsearch, el('p', '', [xmetaText, xreadB], 'meta'), xlist, xnone], 'find');
+    assignView.hidden = true;
     const studentsView = el('div', '', [
       el('p', 'Students', [], 'eyebrow'), ssearch, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find stud');
 
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
+    let xreading = false, xnote = '', xv = -1, xtotal = 0, xread = 0, xupdated = 0, xmatches = 0, xhits = [], xsel = 0, xquery = 0;
     let sreading = false, snote = '', sv = -1, speople = 0, sread = 0, supdated = 0, shits = [], ssel = 0, squery = 0;
     let accounts = [], entries = [], aentries = [], asel = 0;   // entries: what the course list shows; aentries: the admin accounts
     let finding = false, note = '', adminCount = 0, adminFor = '';   // the search of your admin accounts
@@ -387,6 +401,51 @@
       sreadB.hidden = sreading || !limited();
       sreadB.textContent = speople ? 'Read again' : 'Read students';
     };
+    // ---- assignments
+    const whenText = (iso) => new Date(iso).toLocaleString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+    const showXMeta = () => {
+      xmetaText.textContent = xreading ? 'Reading assignments: ' + (xnote || 'starting') + ' '
+        : !xread ? (limited() ? 'No assignments read yet. ' : 'Set a limit in Courses first. ')
+        : xtotal + ' assignments with deadlines in ' + xread + ' courses \u00b7 read ' + ago(xupdated) + ' ';
+      xreadB.hidden = xreading || !limited();
+      xreadB.textContent = xread ? 'Read again' : 'Read assignments';
+    };
+    const hiliteX = () => [...xlist.children].forEach((li, i) => li.classList.toggle('on', i === xsel));
+    const openAssignment = (h) => {
+      if (!/^\d+$/.test(h.course_id) || !/^\d+$/.test(h.id)) return;
+      if (full) setFull(false);                                   // from full page, drop back to the sidebar so Canvas shows
+      window.open('/courses/' + h.course_id + '/assignments/' + h.id, '_blank', 'noopener,noreferrer');
+    };
+    const renderAssignments = () => {
+      xlist.replaceChildren(...xhits.map((h, i) => {
+        const due = h.due ? 'due ' + whenText(h.due) : 'multiple dates';
+        const li = el('li', '', [el('div', h.title || 'Assignment', [], 'nm'), el('div', h.course_name.split(' - ')[0] + ' \u00b7 ' + due, [], 'sb')], 'item');
+        li.setAttribute('role', 'option');
+        li.onclick = () => openAssignment(h);
+        li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && xsel !== i) { xsel = i; hiliteX(); } };
+        return li;
+      }));
+      xnone.textContent = !xread ? '' : xhits.length ? (xmatches > xhits.length ? xmatches - xhits.length + ' more. Keep typing.' : '') : 'No assignment matches.';
+      xsel = Math.min(xsel, Math.max(0, xhits.length - 1));
+      hiliteX(); showXMeta();
+    };
+    const applyAssignments = (r) => {
+      if (!r) return;
+      xtotal = r.assignments; xread = r.read_courses; xupdated = r.updated; xreading = r.reading; xnote = r.note; xv = r.version;
+      xmatches = r.matches; xhits = r.hits; renderAssignments();
+    };
+    const searchAssignments = () => { const q = ++xquery; call('assignments', xsearch.value).then(r => { if (q === xquery) applyAssignments(r); }); };
+    let xtimer = 0;
+    xsearch.addEventListener('input', () => { xsel = 0; xlist.scrollTop = 0; clearTimeout(xtimer); xtimer = setTimeout(searchAssignments, 120); });
+    xsearch.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'ArrowDown') { xsel = Math.min(xsel + 1, xhits.length - 1); hiliteX(); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { xsel = Math.max(xsel - 1, 0); hiliteX(); e.preventDefault(); }
+      else if (e.key === 'Enter' && xhits[xsel]) openAssignment(xhits[xsel]);
+      else if (e.key === 'Escape') { if (xsearch.value) { xsearch.value = ''; searchAssignments(); } else xsearch.blur(); }
+    });
+    xsearch.addEventListener('keyup', (e) => e.stopPropagation());
+    xsearch.addEventListener('keypress', (e) => e.stopPropagation());
     const hiliteS = () => [...slist.children].forEach((li, i) => li.classList.toggle('on', i === ssel));
     const showStudent = async (id) => {
       const d = await call('student', id);
@@ -477,11 +536,12 @@
     const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
     const navWork = btn('Audit', () => setView('work'), '');
     const navAdmin = btn('Admin', () => { setView('admin'); setTimeout(() => asearch.focus(), 0); }, '');
+    const navAssign = btn('Assignments', () => { setView('assignments'); setTimeout(() => xsearch.focus(), 0); searchAssignments(); }, '');
     const navStudents = btn('Students', () => { setView('students'); setTimeout(() => ssearch.focus(), 0); searchStudents(); }, '');
-    const nav = el('div', '', [navFind, navStudents, navAdmin, navWork], 'nav');
+    const nav = el('div', '', [navFind, navStudents, navAssign, navAdmin, navWork], 'nav');
 
     const foot = el('div', 'Read-only. Nothing leaves this machine.', [], 'foot');
-    const box = el('div', '', [bar, nav, landing, find, studentsView, adminView, work, foot], 'box');
+    const box = el('div', '', [bar, nav, landing, find, studentsView, assignView, adminView, work, foot], 'box');
     root.appendChild(box);
 
     let full = sessionStorage.getItem('audit_full') === '1';
@@ -500,12 +560,14 @@
       find.hidden = !(open && v === 'find');
       adminView.hidden = !(open && v === 'admin');
       studentsView.hidden = !(open && v === 'students');
+      assignView.hidden = !(open && v === 'assignments');
       work.hidden = !(open && v === 'work');
       nav.hidden = !(open && v !== 'landing');
       navAdmin.hidden = !accounts.length;
       navFind.classList.toggle('on', v === 'find');
       navAdmin.classList.toggle('on', v === 'admin');
       navStudents.classList.toggle('on', v === 'students');
+      navAssign.classList.toggle('on', v === 'assignments');
       navWork.classList.toggle('on', v === 'work');
       foot.hidden = !open;
       arrow.textContent = open ? '\u00bb' : '\u00ab';
@@ -553,6 +615,8 @@
       if (r.finding !== finding || (r.finding && r.note !== note)) { finding = r.finding; note = r.note; showMeta(); }
       if (r.reading !== sreading || (r.reading && r.snote !== snote)) { sreading = r.reading; snote = r.snote; showSMeta(); }
       if (r.sv !== sv) { sv = r.sv; searchStudents(); }
+      if (r.areading !== xreading || (r.areading && r.anote !== xnote)) { xreading = r.areading; xnote = r.anote; showXMeta(); }
+      if (r.av !== xv) { xv = r.av; searchAssignments(); }
     };
     // Alt+K from anywhere on the page: open the sidebar at the course search
     const onKey = (e) => {
@@ -567,6 +631,7 @@
     document.documentElement.appendChild(host);
     loading = true; call('courses').then(applyCourses);
     searchStudents();
+    searchAssignments();
     poll();
     const timer = setInterval(poll, 1000);
     host._lhStop = () => {
