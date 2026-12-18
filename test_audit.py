@@ -262,6 +262,26 @@ class Tests(unittest.TestCase):
             audit.courses_payload = old_cp
             audit.ASSIGN.clear(); audit.ASSIGN.update(old_a)
 
+    def test_progress_and_override_notes(self):
+        self.assertIsNone(audit.progress_snapshot())
+        audit.progress_start("Sweep", 10)
+        try:
+            audit.progress_done(3)
+            snap = audit.progress_snapshot()
+            self.assertEqual((snap["label"], snap["done"], snap["total"], snap["unit"]), ("Sweep", 3, 10, "courses"))
+        finally:
+            audit.progress_end()
+        self.assertIsNone(audit.progress_snapshot())
+        env = {"ASSIGNMENT": {"due_at": "2027-01-01T10:00:00Z", "lock_at": None},
+               "ASSIGNMENT_OVERRIDES": [{"id": 5, "student_ids": [1], "students": [{"id": 1, "name": "Secret Name"}],
+                                         "due_at": "2027-01-08T10:00:00Z"}]}
+        rows = audit.extension_rows({"id": "7", "name": "C"}, "9", "Essay", env)
+        notes = audit.override_notes("Essay", rows)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("individual, 1 student", notes[0])
+        self.assertIn("due +7", notes[0])
+        self.assertNotIn("Secret", notes[0])                  # the log never carries student names
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

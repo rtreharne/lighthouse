@@ -72,6 +72,11 @@
     .adminline { margin: 0 0 12px; font-size: 14px; color: #8a8a8a; }
     .adminline:empty { display: none; }
     .adminline .lnk { font-size: 14px; margin: 0; }
+    .prog { padding: 12px 16px 2px; }
+    .ptop { display: flex; justify-content: space-between; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #1a1a1a; }
+    .track { height: 2px; background: #e6e6e6; margin: 8px 0 6px; }
+    .fill { height: 2px; width: 0; background: #1a1a1a; transition: width .6s ease; }
+    .prog .sb { margin: 0; }
     .tools { display: flex; align-items: baseline; gap: 16px; }
     .fullb { font-size: 17px; line-height: 1; cursor: pointer; }
     .fullb:hover { color: #1a1a1a; }
@@ -79,6 +84,7 @@
     .full { width: 100vw; border-left: 0; }
     .full .find, .full .work { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
     .full .find .list { margin: 0 -28px; }
+    .full .prog { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
     .full .nav { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
     .full .landing { padding-top: 24px; }
     .full .stud { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; grid-template-rows: auto auto auto minmax(0, 1fr);
@@ -177,10 +183,10 @@
     const stopB = btn('Stop', () => call('stop'), 'lnk');
     const csvB = btn('Download CSV', download, 'lnk');
     const clearB = btn('Clear', () => call('clear'), 'lnk');
-    const status = el('p', 'Log in to Canvas, then run a sweep.', [], 'status');
+    const status = el('p', 'Ready. A sweep reads the courses inside your limit.', [], 'status');
     const out = el('pre');
     const work = el('div', '', [
-      el('p', 'Audit', [], 'eyebrow'), el('h1', 'Course extensions', [], 'title'), status,
+      el('p', 'Sync', [], 'eyebrow'), el('h1', 'Update from Canvas', [], 'title'), status,
       el('div', '', [runB], 'row'),
       el('div', '', [probeB, stopB, csvB, clearB], 'row'),
       out,
@@ -416,7 +422,12 @@
       if (full) setFull(false);                                   // from full page, drop back to the sidebar so Canvas shows
       window.open('/courses/' + h.course_id + '/assignments/' + h.id, '_blank', 'noopener,noreferrer');
     };
+    let xsig = '';
     const renderAssignments = () => {
+      const sig = JSON.stringify(xhits);
+      if (sig !== xsig) {                                           // a read adds courses all the time: redraw only on a real change
+      xsig = sig;
+      const keep = xlist.scrollTop;
       xlist.replaceChildren(...xhits.map((h, i) => {
         const due = h.due ? 'due ' + whenText(h.due) : 'multiple dates';
         const li = el('li', '', [el('div', h.title || 'Assignment', [], 'nm'), el('div', h.course_name.split(' - ')[0] + ' \u00b7 ' + due, [], 'sb')], 'item');
@@ -425,6 +436,8 @@
         li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && xsel !== i) { xsel = i; hiliteX(); } };
         return li;
       }));
+      xlist.scrollTop = keep;
+      }
       xnone.textContent = !xread ? '' : xhits.length ? (xmatches > xhits.length ? xmatches - xhits.length + ' more. Keep typing.' : '') : 'No assignment matches.';
       xsel = Math.min(xsel, Math.max(0, xhits.length - 1));
       hiliteX(); showXMeta();
@@ -458,7 +471,7 @@
       d.courses.forEach(c => lines.push(el('div', c.name, [], 'cline')));
       const ext = d.extensions.filter(x => x.is_extension === 'True');
       lines.push(el('p', d.swept ? 'Extensions (' + ext.length + ')' : 'Extensions', [], 'alab'));
-      if (!d.swept) lines.push(el('p', 'Run a sweep in the Audit tab first.', [], 'sb2'));
+      if (!d.swept) lines.push(el('p', 'Run a sweep in the Sync tab first.', [], 'sb2'));
       else if (!ext.length) lines.push(el('p', 'None in the last sweep.', [], 'sb2'));
       ext.forEach(x => {
         const bits = [];
@@ -481,7 +494,12 @@
       sdetail.replaceChildren(...lines);
       sdetail.hidden = false; slist.hidden = !full ? true : false; snone.hidden = !full ? true : false;
     };
+    let ssig = '';
     const renderStudents = () => {
+      const sig = JSON.stringify(shits);
+      if (sig !== ssig) {
+      ssig = sig;
+      const keep = slist.scrollTop;
       slist.replaceChildren(...shits.map((h, i) => {
         const li = el('li', '', [el('div', h.name, [], 'nm'), el('div', [h.number, h.courses + (h.courses === 1 ? ' course' : ' courses')].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
         li.setAttribute('role', 'option');
@@ -489,6 +507,8 @@
         li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && ssel !== i) { ssel = i; hiliteS(); } };
         return li;
       }));
+      slist.scrollTop = keep;
+      }
       snone.textContent = !ssearch.value.trim() ? (speople ? 'Type a name or a 9-digit student number.' : '')
         : shits.length ? '' : 'No student matches.';
       ssel = Math.min(ssel, Math.max(0, shits.length - 1));
@@ -501,7 +521,7 @@
     };
     const searchStudents = () => { const q = ++squery; call('students', ssearch.value).then(r => { if (q === squery) applyStudents(r); }); };
     let stimer = 0;
-    ssearch.addEventListener('input', () => { ssel = 0; sdetail.hidden = true; slist.hidden = false; clearTimeout(stimer); stimer = setTimeout(searchStudents, 120); });
+    ssearch.addEventListener('input', () => { ssel = 0; slist.scrollTop = 0; sdetail.hidden = true; slist.hidden = false; clearTimeout(stimer); stimer = setTimeout(searchStudents, 120); });
     ssearch.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'ArrowDown') { ssel = Math.min(ssel + 1, shits.length - 1); hiliteS(); e.preventDefault(); }
@@ -534,14 +554,36 @@
     search.addEventListener('keypress', (e) => e.stopPropagation());
 
     const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
-    const navWork = btn('Audit', () => setView('work'), '');
+    const navWork = btn('Sync', () => setView('work'), '');
     const navAdmin = btn('Admin', () => { setView('admin'); setTimeout(() => asearch.focus(), 0); }, '');
     const navAssign = btn('Assignments', () => { setView('assignments'); setTimeout(() => xsearch.focus(), 0); searchAssignments(); }, '');
     const navStudents = btn('Students', () => { setView('students'); setTimeout(() => ssearch.focus(), 0); searchStudents(); }, '');
+    const progLabel = el('span'), progPct = el('span'), progFill = el('div', '', [], 'fill');
+    const progDetail = el('p', '', [], 'sb');
+    const prog = el('div', '', [el('div', '', [progLabel, progPct], 'ptop'), el('div', '', [progFill], 'track'), progDetail], 'prog');
+    prog.hidden = true;
+    const dur = (sec) => {
+      sec = Math.max(0, Math.round(sec));
+      if (sec < 90) return sec + ' s';
+      const m = Math.round(sec / 60);
+      return m < 90 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') + ' min';
+    };
+    const showProgress = (p) => {
+      prog.hidden = !p || !open;
+      if (!p) return;
+      const pct = p.total ? Math.min(100, Math.round(100 * p.done / p.total)) : 0;
+      progLabel.textContent = p.label;
+      progPct.textContent = pct + '%';
+      progFill.style.width = pct + '%';
+      const rate = p.done > 0 && p.elapsed > 0 ? p.done / (p.elapsed / 60) : 0;     // per minute, over the whole run so far
+      progDetail.textContent = p.done + ' of ' + p.total + ' ' + p.unit + ' \u00b7 '
+        + (rate ? rate.toFixed(rate < 10 ? 1 : 0) + '/min \u00b7 about ' + dur((p.total - p.done) / rate * 60) + ' left \u00b7 ' + dur(p.elapsed) + ' elapsed'
+                : 'working out the rate \u00b7 ' + dur(p.elapsed) + ' elapsed');
+    };
     const nav = el('div', '', [navFind, navStudents, navAssign, navAdmin, navWork], 'nav');
 
     const foot = el('div', 'Read-only. Nothing leaves this machine.', [], 'foot');
-    const box = el('div', '', [bar, nav, landing, find, studentsView, assignView, adminView, work, foot], 'box');
+    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, work, foot], 'box');
     root.appendChild(box);
 
     let full = sessionStorage.getItem('audit_full') === '1';
@@ -563,6 +605,7 @@
       assignView.hidden = !(open && v === 'assignments');
       work.hidden = !(open && v === 'work');
       nav.hidden = !(open && v !== 'landing');
+      if (!open) prog.hidden = true;
       navAdmin.hidden = !accounts.length;
       navFind.classList.toggle('on', v === 'find');
       navAdmin.classList.toggle('on', v === 'admin');
@@ -605,6 +648,7 @@
         out.scrollTop = out.scrollHeight;
         n = r.next;
       }
+      showProgress(r.progress);
       probeB.disabled = runB.disabled = r.busy;
       stopB.disabled = !r.busy;
       csvB.disabled = !r.csv;

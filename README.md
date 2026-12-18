@@ -52,13 +52,21 @@ The expand button (arrows, top right of the sidebar) makes Lighthouse fill the w
 Canvas page behind it; press it again, or Esc outside a text box, to go back to the sidebar. In full page
 mode the Students tab shows the results on the left and the chosen student's page on the right.
 
+## Log and progress
+
+Every task (sweep, read students, read assignments, find admin courses) writes a timestamped log in the Sync tab:
+what it is about to do, what each course gave (counts only, never student names) and how long it took. While
+one runs, a progress bar under the tabs, on every tab, shows the share done, the rate (courses a minute) and an
+estimate of the time left, worked out from the rate so far. Courses skipped because they were read in the last
+day are not counted in the total, so the estimate stays honest.
+
 ## Assignments
 
 The **Assignments** tab lists every assignment with a deadline in the courses inside your limit, quizzes left
 out. Press **Read assignments** (it needs a limit first): each course's ordinary Assignments page is rendered in
 a spare tab and its due dates are read. Then type part of a title or course to narrow the list; coming deadlines
 come first (soonest first), then past ones, then assignments that only have several dates ("multiple dates").
-Enter or a click opens the assignment in a new tab. A sweep (Audit tab) refreshes the same list as it goes. The
+Enter or a click opens the assignment in a new tab. A sweep (Sync tab) refreshes the same list as it goes. The
 list is `data/assignments.json` (no student data, but still git-ignored). Courses read in the last day are skipped.
 
 ## Students

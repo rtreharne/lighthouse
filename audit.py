@@ -280,9 +280,51 @@ ADMIN_MAX_PAGES = 100             # admin search pages read per account and sear
 
 
 def log(msg):
+    msg = f"{time.strftime('%H:%M:%S')}  {msg}"
     with LOCK:
         LOG.append(msg)
     print(msg, flush=True)
+
+
+# what the running task has done so far, for the progress bar (the panel works out the rate and the time left)
+PROGRESS = {"label": "", "done": 0, "total": 0, "started": 0.0, "unit": "courses"}
+
+
+def progress_start(label, total, unit="courses"):
+    with LOCK:
+        PROGRESS.update(label=label, done=0, total=total, started=time.time(), unit=unit)
+
+
+def progress_done(n=1):
+    with LOCK:
+        PROGRESS["done"] += n
+
+
+def progress_end():
+    with LOCK:
+        PROGRESS.update(label="", done=0, total=0)
+
+
+def progress_snapshot():
+    """For the panel; call with LOCK held. None when nothing is running."""
+    if not PROGRESS["label"]:
+        return None
+    return {"label": PROGRESS["label"], "done": PROGRESS["done"], "total": PROGRESS["total"], "unit": PROGRESS["unit"],
+            "elapsed": round(time.time() - PROGRESS["started"], 1)}
+
+
+def override_notes(title, new):
+    """Log lines (no student names) for the rows one assignment's edit page gave: one per override."""
+    out = []
+    for oid in dict.fromkeys(r["override_id"] for r in new):
+        rs = [r for r in new if r["override_id"] == oid]
+        r = rs[0]
+        kind = f"cohort-wide, {len(rs)} students" if len(rs) > 5 else f"individual, {len(rs)} student" + ("s" if len(rs) != 1 else "")
+        bits = [f"due +{r['due_days']} d" if r["due_days"] not in ("", None) and float(r["due_days"]) > 0 else "",
+                f"closes +{r['lock_days']} d" if r["lock_days"] not in ("", None) and float(r["lock_days"]) > 0 else ""]
+        out.append(f"    override on \"{title[:50]}\": {kind}" + "".join(", " + b for b in bits if b)
+                   + ("" if any(r2["is_extension"] for r2 in rs) else ", not later than the assignment's own dates"))
+    return out
 
 
 # ---- browser work (runs on the main thread) ------------------------------------
@@ -607,22 +649,26 @@ def read_students(rd):
         if not limited:
             return log("Set a limit first (Courses tab), so only the courses you care about are read.")
         courses = courses_payload()["list"]
-        log(f"Reading the students of {len(courses)} courses...")
+        with LOCK:
+            todo = [c for c in courses if not (STUDENTS["courses"].get(c["id"]) and time.time() - STUDENTS["courses"][c["id"]]["read"] < STUDENTS_MAX_AGE)]
+        log(f"Reading the students of {len(todo)} courses ({len(courses) - len(todo)} read in the last day are skipped).")
+        log("Method: each course's People page is rendered in a spare tab and scrolled to the end (50 people a load).")
+        progress_start("Reading students", len(todo))
         tab, done = rd.page.context.new_page(), 0
         try:
-            for i, course in enumerate(courses, 1):
+            for i, course in enumerate(todo, 1):
                 if STOP.is_set():
                     return log("Stopped. What was read is kept.")
                 with LOCK:
-                    entry = STUDENTS["courses"].get(course["id"])
-                    STUDENTS["note"] = f"{i}/{len(courses)} {course['name'][:34]}"
-                if entry and time.time() - entry["read"] < STUDENTS_MAX_AGE:
-                    continue
+                    STUDENTS["note"] = f"{i}/{len(todo)} {course['name'][:34]}"
                 rd.pause()
+                log(f"[{i}/{len(todo)}] {course['name'][:60]}: reading the People page...")
+                t0 = time.time()
                 try:
                     studs = read_course_students(rd, tab, course["id"])
                 except Exception as e:
-                    log(f"  skip {course['name'][:40]}: {e}")
+                    log(f"    skipped: {e}")
+                    progress_done()
                     continue
                 with LOCK:
                     STUDENTS["courses"][course["id"]] = {"read": time.time(), "students": studs}
@@ -631,7 +677,8 @@ def read_students(rd):
                 done += 1
                 if done % 5 == 0:
                     save_students()
-                log(f"[{i}/{len(courses)}] {course['name'][:44]}: {len(studs)} students")
+                progress_done()
+                log(f"    {len(studs)} students ({sum(bool(x['number']) for x in studs)} with a 9-digit number) in {time.time() - t0:.0f} s")
         finally:
             tab.close()
         save_students()
@@ -641,6 +688,7 @@ def read_students(rd):
     finally:
         with LOCK:
             STUDENTS.update(reading=False, note="")
+        progress_end()
 
 
 def save_courses():
@@ -726,14 +774,17 @@ def find_admin_courses(rd):
             return log("No admin accounts known yet: press Refresh to look them up.")
         log(f"Searching {len(accounts)} admin account(s) for: {scope_text(scope)}.")
         found, tab = {}, rd.page.context.new_page()
+        progress_start("Finding admin courses", len(accounts) * len(words), "searches")
         try:
             for acct in accounts:
                 for word in words:
                     if STOP.is_set():
                         return log("Stopped.")
-                    before = len(found)
+                    before, t0 = len(found), time.time()
+                    log(f"Searching {acct['name']} for {word}...")
                     admin_search(rd, tab, acct, word, found)
-                    log(f"  {acct['name']}, {word}: {len(found) - before} courses read")
+                    progress_done()
+                    log(f"    {len(found) - before} courses read in {time.time() - t0:.0f} s")
                     rd.pause()
         finally:
             tab.close()
@@ -746,6 +797,7 @@ def find_admin_courses(rd):
     finally:
         with LOCK:
             COURSES.update(finding=False, note="")
+        progress_end()
 
 
 def refresh_courses(rd):
@@ -881,28 +933,34 @@ def read_assignments(rd):
         if not limited:
             return log("Set a limit first (Courses tab), so only the courses you care about are read.")
         courses = courses_payload()["list"]
-        log(f"Reading the assignments of {len(courses)} courses...")
+        with LOCK:                                      # an empty read is tried again
+            todo = [c for c in courses if not (ASSIGN["courses"].get(c["id"], {}).get("assignments") and time.time() - ASSIGN["courses"][c["id"]]["read"] < ASSIGN_MAX_AGE)]
+        log(f"Reading the assignments of {len(todo)} courses ({len(courses) - len(todo)} read in the last day are skipped).")
+        log("Method: each course's Assignments page is rendered in a spare tab; quizzes are left out; a due date or 'Multiple Dates' counts as a deadline.")
+        progress_start("Reading assignments", len(todo))
         tab, done = rd.page.context.new_page(), 0
         try:
-            for i, course in enumerate(courses, 1):
+            for i, course in enumerate(todo, 1):
                 if STOP.is_set():
                     return log("Stopped. What was read is kept.")
                 with LOCK:
-                    entry = ASSIGN["courses"].get(course["id"])
-                    ASSIGN["note"] = f"{i}/{len(courses)} {course['name'][:34]}"
-                if entry and entry["assignments"] and time.time() - entry["read"] < ASSIGN_MAX_AGE:    # an empty read is tried again
-                    continue
+                    ASSIGN["note"] = f"{i}/{len(todo)} {course['name'][:34]}"
                 rd.pause()
+                log(f"[{i}/{len(todo)}] {course['name'][:60]}: reading the Assignments page...")
+                t0 = time.time()
                 try:
                     found = list_assignments(rd, tab, course["id"])
                 except Exception as e:
-                    log(f"  skip {course['name'][:40]}: {e}")
+                    log(f"    skipped: {e}")
+                    progress_done()
                     continue
                 store_assignments(course["id"], found)
                 done += 1
                 if done % 5 == 0:
                     save_assignments()
-                log(f"[{i}/{len(courses)}] {course['name'][:44]}: {len(found)} assignments, {len(deadline_rows(found))} with a deadline")
+                progress_done()
+                log(f"    {len(found)} assignments (quizzes left out), {len(deadline_rows(found))} with a deadline, "
+                    f"{sum(1 for a in found.values() if a['multi'])} with multiple dates, in {time.time() - t0:.0f} s")
         finally:
             tab.close()
         save_assignments()
@@ -912,6 +970,7 @@ def read_assignments(rd):
     finally:
         with LOCK:
             ASSIGN.update(reading=False, note="")
+        progress_end()
 
 
 def sweep(rd):
@@ -924,35 +983,48 @@ def sweep(rd):
         if not limited:
             return log("Set a limit first (Courses tab), so only the courses you care about are swept.")
         courses = courses_payload()["list"]
-        log(f"Sweeping {len(courses)} courses inside your limit...")
+        log(f"Sweeping {len(courses)} courses inside your limit ({scope_text(SCOPE)}).")
+        log("Method: read each course's Assignments page, then open the edit page of every assignment marked "
+            f"'Multiple Dates' ({EDIT_AT_ONCE} at a time) and read its overrides. Read-only: nothing is changed in Canvas.")
+        progress_start("Sweep", len(courses))
         tab = rd.page.context.new_page()
         done = 0
         for i, course in enumerate(courses, 1):
             if STOP.is_set():
                 return log("Stopped.")
             rd.pause()
-            before = len(rows)
+            before, t0 = len(rows), time.time()
+            log(f"[{i}/{len(courses)}] {course['name'][:60]}")
             try:
                 assignments = list_assignments(rd, tab, course["id"])
                 store_assignments(course["id"], assignments)          # the same read feeds the Assignments tab
                 todo = {a: i for a, i in assignments.items() if i["multi"] or not ONLY_MULTIPLE_DATES}
+                log(f"    {len(assignments)} assignments (quizzes left out), {len(todo)} marked Multiple Dates"
+                    + (f": reading {len(todo)} edit page{'s' if len(todo) != 1 else ''}" if todo else ""))
                 for j in range(0, len(todo), EDIT_AT_ONCE * 2):
                     if STOP.is_set():
                         return log("Stopped.")
                     batch = list(todo)[j:j + EDIT_AT_ONCE * 2]
                     pages = rd.get_many(PATH_EDIT.format(c=course["id"], a=a) for a in batch)
                     for aid, html in zip(batch, pages):
-                        rows += extension_rows(course, aid, todo[aid]["title"], extract_env(html) or {})
+                        new = extension_rows(course, aid, todo[aid]["title"], extract_env(html) or {})
+                        rows += new
+                        for line in override_notes(todo[aid]["title"], new):
+                            log(line)
                     rd.pause()
             except (RuntimeError, ValueError) as e:
-                log(f"  skip {course['name'][:40]}: {e}")
+                log(f"    skipped: {e}")
+                progress_done()
                 continue
             done += 1
-            log(f"[{i}/{len(courses)}] {course['name'][:44]}: {len(assignments)} assignments, "
-                f"{len(todo)} with overrides, {len({r['override_id'] for r in rows[before:]})} individual")
+            progress_done()
+            n_ov = len({r["override_id"] for r in rows[before:]})
+            log(f"    done in {time.time() - t0:.0f} s: {n_ov} override{'' if n_ov == 1 else 's'} naming students, "
+                f"{len(rows) - before} student rows")
         ext = sum(1 for r in rows if r["is_extension"])
         log(f"Done. {done} courses read; {len(rows)} student rows ({ext} later than the assignment's own dates).")
     finally:
+        progress_end()
         if tab:
             tab.close()
         save_assignments()
@@ -1033,9 +1105,10 @@ def install_panel(ctx, base):
                 finding, note = COURSES["finding"], COURSES["note"]
                 reading, snote, sv = STUDENTS["reading"], STUDENTS["note"], STUDENTS["version"]
                 areading, anote, av = ASSIGN["reading"], ASSIGN["note"], ASSIGN["version"]
+                prog = progress_snapshot()
             return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists(),
                     "cv": cv, "refreshing": refreshing, "finding": finding, "note": note,
-                    "reading": reading, "snote": snote, "sv": sv, "areading": areading, "anote": anote, "av": av}
+                    "reading": reading, "snote": snote, "sv": sv, "areading": areading, "anote": anote, "av": av, "progress": prog}
         if op in ("courses", "refresh"):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
