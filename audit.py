@@ -288,6 +288,10 @@ def log(msg):
 
 # what the running task has done so far, for the progress bar (the panel works out the rate and the time left)
 PROGRESS = {"label": "", "done": 0, "total": 0, "started": 0.0, "unit": "courses"}
+# a sync runs the ticked steps one after another; each step has its own progress
+SYNC_STEPS = (("courses", "Course list"), ("admin", "Admin courses"), ("assignments", "Assignments"),
+              ("extensions", "Extensions"), ("students", "Students"))
+SYNC = {"keys": [], "step": 0, "started": 0.0}      # keys: what this run does, in order; step: 1-based, 0 = not syncing
 
 
 def progress_start(label, total, unit="courses"):
@@ -307,9 +311,14 @@ def progress_end():
 
 def progress_snapshot():
     """For the panel; call with LOCK held. None when nothing is running."""
+    syncing = SYNC["step"] > 0
+    prefix = f"Step {SYNC['step']} of {len(SYNC['keys'])} \u00b7 " if syncing and len(SYNC["keys"]) > 1 else ""
     if not PROGRESS["label"]:
-        return None
-    return {"label": PROGRESS["label"], "done": PROGRESS["done"], "total": PROGRESS["total"], "unit": PROGRESS["unit"],
+        if not syncing:
+            return None
+        name = dict(SYNC_STEPS)[SYNC["keys"][SYNC["step"] - 1]]       # a step with no count of its own (the course list)
+        return {"label": prefix + name, "done": 0, "total": 0, "unit": "courses", "elapsed": round(time.time() - SYNC["started"], 1)}
+    return {"label": prefix + PROGRESS["label"], "done": PROGRESS["done"], "total": PROGRESS["total"], "unit": PROGRESS["unit"],
             "elapsed": round(time.time() - PROGRESS["started"], 1)}
 
 
@@ -1037,6 +1046,47 @@ def sweep(rd):
             log(f"Saved {RESULTS}")
 
 
+def plan_steps(arg):
+    """The ticked steps of a sync, in the order they run. The sweep reads every course's assignment list anyway,
+    so ticking both Assignments and Extensions reads those pages once."""
+    want = {k for k in arg if isinstance(k, str)} if isinstance(arg, list) else set()
+    keys = [k for k, _ in SYNC_STEPS if k in want]
+    if "extensions" in keys and "assignments" in keys:
+        keys.remove("assignments")
+    return keys
+
+
+def _flag(d, **kw):
+    with LOCK:
+        d.update(kw)
+
+
+def run_sync(rd):
+    """Run the steps in SYNC["keys"] one after another; Stop ends the whole run."""
+    keys, names = list(SYNC["keys"]), dict(SYNC_STEPS)
+    steps = {"courses": lambda: (_flag(COURSES, refreshing=True, manual=True), refresh_courses(rd)),
+             "admin": lambda: (_flag(COURSES, finding=True), find_admin_courses(rd)),
+             "assignments": lambda: (_flag(ASSIGN, reading=True), read_assignments(rd)),
+             "extensions": lambda: sweep(rd),
+             "students": lambda: (_flag(STUDENTS, reading=True), read_students(rd))}
+    t0 = time.time()
+    try:
+        log("Sync: " + ", ".join(names[k] for k in keys) + ".")
+        for n, key in enumerate(keys, 1):
+            if STOP.is_set():
+                return log("Stopped.")
+            _flag(SYNC, step=n, started=time.time())
+            log(f"Step {n} of {len(keys)}: {names[key]}")
+            try:
+                steps[key]()
+            except Exception as e:
+                log(f"Error in {names[key]}: {e}")
+        elapsed = time.time() - t0
+        log(f"Sync finished in {elapsed / 60:.0f} min." if elapsed >= 90 else f"Sync finished in {elapsed:.0f} s.")
+    finally:
+        _flag(SYNC, step=0, keys=[])
+
+
 # ---- control panel: drawn on Canvas pages inside the audit window ---------------
 # panel.js is injected into every page load; it only draws itself in the top frame of
 # the Canvas host. It talks to this program through one Playwright binding
@@ -1130,6 +1180,19 @@ def install_panel(ctx, base):
             else:
                 log("Busy: wait for the current task or press Stop.")
             return students_payload()
+        if op == "sync":
+            keys = plan_steps(arg)
+            with LOCK:
+                free = not STUDENTS["reading"] and not ASSIGN["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if keys and free:
+                    SYNC.update(keys=keys, step=0)
+            if not keys:
+                log("Nothing ticked: choose what to sync first.")
+            elif not free:
+                log("Busy: wait for the current task or press Stop.")
+            else:
+                CMDS.put(("sync", source["page"]))
+            return None
         if op == "assignments":
             return assignments_payload(arg if isinstance(arg, str) else "")
         if op == "assignments_read":
@@ -1304,7 +1367,8 @@ def main():
                 BUSY.set()
                 try:
                     {"probe": probe, "run": sweep, "courses": refresh_courses,
-                     "admin": find_admin_courses, "students": read_students, "assignments": read_assignments}[cmd](Reader(tab, base))
+                     "admin": find_admin_courses, "students": read_students, "assignments": read_assignments,
+                     "sync": run_sync}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:

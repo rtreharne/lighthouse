@@ -282,6 +282,13 @@ class Tests(unittest.TestCase):
         self.assertIn("due +7", notes[0])
         self.assertNotIn("Secret", notes[0])                  # the log never carries student names
 
+    def test_plan_steps(self):
+        self.assertEqual(audit.plan_steps(["students", "courses", "nonsense", 5]), ["courses", "students"])   # fixed order, unknown ignored
+        self.assertEqual(audit.plan_steps(["assignments", "extensions"]), ["extensions"])                   # the sweep reads them too
+        self.assertEqual(audit.plan_steps(["assignments"]), ["assignments"])
+        self.assertEqual(audit.plan_steps(None), [])
+        self.assertEqual(audit.plan_steps("courses"), [])
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

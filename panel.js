@@ -36,6 +36,13 @@
     .title { font-size: 27px; font-weight: 500; line-height: 1.2; margin: 0 0 6px; }
     .status { color: #8a8a8a; font-size: 15.5px; margin: 0 0 16px; }
     .row { margin: 0 0 14px; }
+    .checks { margin: 0 0 18px; }
+    .check { display: flex; gap: 12px; align-items: flex-start; padding: 7px 0; cursor: pointer; }
+    .check input { margin: 5px 0 0; accent-color: #1a1a1a; width: 15px; height: 15px; flex: none; cursor: pointer; }
+    .cname { display: block; font-size: 17px; color: #1a1a1a; }
+    .chint { display: block; font-size: 14px; color: #8a8a8a; }
+    .check.dim .cname, .check.dim .chint { color: #bdbdbd; }
+    .btn:disabled { opacity: .45; cursor: default; }
     .btn { font: inherit; font-size: 12px; letter-spacing: .25em; text-transform: uppercase; color: #fff;
            background: #1a1a1a; border: 1px solid #1a1a1a; border-radius: 0; padding: 11px 22px; cursor: pointer; }
     .btn:hover { background: #000; }
@@ -179,7 +186,34 @@
 
     // working view
     const probeB = btn('Probe this page', () => call('probe'), 'lnk');
-    const runB = btn('Run sweep', () => call('run'), 'btn');
+    // what to sync: tick the steps, then one button runs them in order (the choice is remembered on this machine)
+    const SYNC_STEPS = [
+      ['courses', 'Course list', 'your own courses, and your admin accounts'],
+      ['admin', 'Admin courses', 'courses in your limit that you are not enrolled on'],
+      ['assignments', 'Assignments', 'every assignment with a deadline'],
+      ['extensions', 'Extensions', 'overrides that name students (also reads assignments)'],
+      ['students', 'Students', 'class lists, for search by name or number (slow)'],
+    ];
+    let picked;
+    try { picked = JSON.parse(localStorage.getItem('lh_sync') || 'null'); } catch (e) { picked = null; }
+    if (!Array.isArray(picked)) picked = ['courses', 'admin', 'assignments', 'extensions'];
+    const boxes = {};
+    const syncB = btn('Sync now', () => call('sync', SYNC_STEPS.map(x => x[0]).filter(k => boxes[k].checked)), 'btn');
+    const syncCheck = () => {
+      const on = SYNC_STEPS.map(x => x[0]).filter(k => boxes[k].checked);
+      try { localStorage.setItem('lh_sync', JSON.stringify(on)); } catch (e) {}
+      boxes.assignments.disabled = boxes.extensions.checked;       // the sweep reads the same pages
+      boxes.assignments.parentNode.classList.toggle('dim', boxes.extensions.checked);
+      syncB.dataset.none = on.length ? '' : '1';
+      syncB.disabled = !on.length || syncBusy;
+    };
+    let syncBusy = false;
+    const checks = el('div', '', SYNC_STEPS.map(([k, name, hint]) => {
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = picked.includes(k); cb.onchange = syncCheck;
+      boxes[k] = cb;
+      return el('label', '', [cb, el('span', '', [el('span', name, [], 'cname'), el('span', hint, [], 'chint')])], 'check');
+    }), 'checks');
+    syncCheck();
     const stopB = btn('Stop', () => call('stop'), 'lnk');
     const csvB = btn('Download CSV', download, 'lnk');
     const clearB = btn('Clear', () => call('clear'), 'lnk');
@@ -187,7 +221,7 @@
     const out = el('pre');
     const work = el('div', '', [
       el('p', 'Sync', [], 'eyebrow'), el('h1', 'Update from Canvas', [], 'title'), status,
-      el('div', '', [runB], 'row'),
+      checks, el('div', '', [syncB], 'row'),
       el('div', '', [probeB, stopB, csvB, clearB], 'row'),
       out,
     ], 'work');
@@ -575,10 +609,10 @@
       progLabel.textContent = p.label;
       progPct.textContent = pct + '%';
       progFill.style.width = pct + '%';
-      const rate = p.done > 0 && p.elapsed > 0 ? p.done / (p.elapsed / 60) : 0;     // per minute, over the whole run so far
-      progDetail.textContent = p.done + ' of ' + p.total + ' ' + p.unit + ' \u00b7 '
+      const rate = p.total && p.done > 0 && p.elapsed > 0 ? p.done / (p.elapsed / 60) : 0;     // per minute, over the whole run so far
+      progDetail.textContent = (p.total ? p.done + ' of ' + p.total + ' ' + p.unit + ' \u00b7 ' : '')
         + (rate ? rate.toFixed(rate < 10 ? 1 : 0) + '/min \u00b7 about ' + dur((p.total - p.done) / rate * 60) + ' left \u00b7 ' + dur(p.elapsed) + ' elapsed'
-                : 'working out the rate \u00b7 ' + dur(p.elapsed) + ' elapsed');
+                : (p.total ? 'working out the rate \u00b7 ' : 'working \u00b7 ') + dur(p.elapsed) + ' elapsed');
     };
     const nav = el('div', '', [navFind, navStudents, navAssign, navAdmin, navWork], 'nav');
 
@@ -649,10 +683,10 @@
         n = r.next;
       }
       showProgress(r.progress);
-      probeB.disabled = runB.disabled = r.busy;
+      syncBusy = r.busy; probeB.disabled = r.busy; syncCheck();
       stopB.disabled = !r.busy;
       csvB.disabled = !r.csv;
-      if (r.busy) status.textContent = 'Working. Stay on this tab until it finishes.';
+      if (r.busy) status.textContent = 'Working. The progress is under the tabs.';
       else if (status.textContent.startsWith('Working')) status.textContent = 'Idle.';
       if (r.cv !== cv && !loading) { loading = true; call('courses').then(applyCourses); }
       if (r.refreshing !== refreshing) { refreshing = r.refreshing; showMeta(); }
