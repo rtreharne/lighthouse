@@ -46,6 +46,31 @@
     pre { margin: 0; flex: 1; min-height: 0; overflow: auto; border-left: 2px solid #1a1a1a; padding: 4px 0 4px 12px;
           white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #1a1a1a; }
     .foot { padding: 12px 16px; border-top: 1px solid #e6e6e6; font-size: 14px; color: #8a8a8a; }
+    .nav { display: flex; gap: 20px; padding: 10px 16px 0; }
+    .nav button { font: inherit; font-size: 15px; color: #8a8a8a; background: none; border: 0; border-radius: 0;
+                  border-bottom: 1px solid transparent; padding: 0 0 4px; cursor: pointer; }
+    .nav button:hover, .nav button.on { color: #1a1a1a; }
+    .nav button.on { border-bottom-color: #1a1a1a; }
+    .find { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px 18px 0; }
+    .search { font: inherit; font-size: 22px; color: #1a1a1a; background: #fff; border: 0; border-radius: 0;
+              border-bottom: 1px solid #1a1a1a; padding: 4px 0 6px; width: 100%; outline: none; }
+    .search::placeholder { color: #8a8a8a; }
+    .meta { color: #8a8a8a; font-size: 14px; margin: 8px 0; }
+    .meta .lnk { font-size: 14px; margin: 0 0 0 10px; }
+    .list { list-style: none; margin: 0 -18px; padding: 0; flex: 1; min-height: 0; overflow-y: auto; }
+    .item { padding: 6px 18px 6px 16px; border-left: 2px solid transparent; cursor: pointer; }
+    .item.on { border-left-color: #1a1a1a; background: #f6f6f6; }
+    .item .nm { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+    .item .sb { font-size: 13.5px; color: #8a8a8a; }
+    .none { color: #8a8a8a; font-size: 15px; margin: 0; padding: 6px 0; }
+    .none:empty { display: none; }
+    .admin { border-top: 1px solid #e6e6e6; margin: 0 -18px; padding: 8px 0 4px; }
+    .alab { margin: 0 18px 4px; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; }
+    .alist { list-style: none; margin: 0; padding: 0; max-height: 24vh; overflow-y: auto; }
+    .alist .item { padding-top: 3px; padding-bottom: 3px; }
+    .alist .nm { font-size: 16px; }
+    .sb:empty { display: none; }
+    .alab { overflow-wrap: anywhere; letter-spacing: .12em; }
     @keyframes unveil { from { opacity: 0; filter: blur(14px); transform: translateY(.06em) scale(1.04); }
                         60% { opacity: 1; } to { opacity: 1; filter: blur(0); transform: none; } }
     @keyframes draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
@@ -106,7 +131,7 @@
     const landing = el('div', '', [
       sketch, word, el('div', '', [], 'rule'),
       el('p', 'Individual extensions across your Canvas courses.', [], 'lede'),
-      btn('Begin', () => setView('work'), 'btn'),
+      btn('Begin', () => { setView('find'); focusSearch(); }, 'btn'),
     ], 'landing');
 
     // working view
@@ -124,8 +149,126 @@
       out,
     ], 'work');
 
+    // course switcher: type to narrow, arrows to move, Enter to go (Ctrl/Shift+Enter: new tab)
+    const search = el('input', '', [], 'search');
+    search.type = 'text';
+    search.placeholder = 'Search your courses';
+    search.autocomplete = 'off';
+    search.spellcheck = false;
+    search.setAttribute('aria-label', 'Search your courses');
+    const metaText = el('span');
+    const refreshB = btn('Refresh', () => { refreshing = true; showMeta(); call('refresh').then(applyCourses); }, 'lnk');
+    const list = el('ul', '', [], 'list');
+    list.setAttribute('role', 'listbox');
+    const noneEl = el('p', '', [], 'none');
+    const alist = el('ul', '', [], 'alist');         // admin accounts: search every course in one
+    alist.setAttribute('role', 'listbox');
+    const alab = el('p', '', [], 'alab');
+    const admin = el('div', '', [alab, alist], 'admin');
+    const find = el('div', '', [search, el('p', '', [metaText, refreshB], 'meta'), list, noneEl, admin], 'find');
+
+    const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
+    let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
+    let accounts = [], entries = [];      // entries: everything selectable, your courses first, then the admin accounts
+    const prep = (c) => Object.assign(c, {h: [c.name, c.nick, c.term, c.role].join(' ').toLowerCase()});
+    const score = (c, toks) => {       // every word must match: as a word start 3, inside a word 2, scattered letters 1
+      let total = 0;
+      for (const t of toks) {
+        const i = c.h.indexOf(t);
+        if (i >= 0) { total += (i === 0 || /[^a-z0-9]/.test(c.h[i - 1])) ? 3 : 2; continue; }
+        if (t.length < 3) return -1;
+        let j = 0;
+        for (let k = 0; k < c.h.length && j < t.length; k++) if (c.h[k] === t[j]) j++;
+        if (j < t.length) return -1;
+        total += 1;
+      }
+      return total;
+    };
+    const ago = (t) => {
+      const s = Math.max(0, Date.now() / 1000 - t);
+      if (s < 90) return 'just now';
+      if (s < 5400) return Math.round(s / 60) + ' min ago';
+      if (s < 129600) return Math.round(s / 3600) + ' h ago';
+      return Math.round(s / 86400) + ' days ago';
+    };
+    const showMeta = () => {
+      const q = search.value.trim();
+      metaText.textContent = refreshing ? (all.length ? 'Updating your courses...' : 'Reading your courses...')
+        : !all.length ? 'No courses yet.'
+        : (q ? matched + ' of ' + all.length : all.length) + ' courses \u00b7 updated ' + ago(updated);
+      refreshB.hidden = refreshing;
+    };
+    const go = (entry, newTab) => {
+      if (newTab) window.open(entry.url, '_blank', 'noopener'); else location.href = entry.url;
+    };
+    const hilite = (scroll) => {
+      [...list.children, ...alist.children].forEach((li, i) => li.classList.toggle('on', i === sel));
+      const li = [...list.children, ...alist.children][sel];
+      if (scroll && li) li.scrollIntoView({block: 'nearest'});
+    };
+    const render = () => {
+      const raw = search.value.trim();
+      const toks = raw.toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = [];
+      for (const c of all) { const s = toks.length ? score(c, toks) : 0; if (s >= 0) rows.push([c, s]); }
+      rows.sort((a, b) => b[1] - a[1] || b[0].year - a[0].year
+        || (a[0].role === 'Teacher' ? 0 : 1) - (b[0].role === 'Teacher' ? 0 : 1) || a[0].name.localeCompare(b[0].name));
+      matched = rows.length;
+      shown = rows.slice(0, 40).map(x => x[0]);
+      // a bare number is a course ID: admins can open courses that are in nobody's list
+      const jump = /^\d{3,}$/.test(raw) ? [{name: 'Go to course ' + raw, sub: '/courses/' + raw, url: '/courses/' + raw}] : [];
+      const mine = jump.concat(shown.map(c => ({
+        name: c.name, url: '/courses/' + c.id,
+        sub: [c.term.replace(' Academic Year', ''), c.role !== 'Teacher' ? c.role : '',
+              c.pub ? '' : 'unpublished', c.id === here ? 'you are here' : ''].filter(Boolean).join(' \u00b7 ')})));
+      // Canvas's own admin search page does the looking; we only send it your words
+      const theirs = accounts.map(a => ({
+        name: a.name, sub: '', url: '/accounts/' + a.id + (raw ? '?search_term=' + encodeURIComponent(raw) : '')}));
+      alab.textContent = raw ? 'Not in your list? Search \u201c' + raw + '\u201d in every course of'
+                             : 'Not in your list? Browse every course of';
+      entries = mine.concat(theirs);
+      sel = Math.min(sel, Math.max(0, entries.length - 1));
+      const build = (e, i) => {
+        const li = el('li', '', [el('div', e.name, [], 'nm'), el('div', e.sub, [], 'sb')], 'item');
+        li.setAttribute('role', 'option');
+        li.onclick = (ev) => go(e, ev.ctrlKey || ev.metaKey || ev.shiftKey);
+        // only a real mouse move counts: a redraw under a resting pointer must not steal the keyboard selection
+        li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && sel !== i) { sel = i; hilite(false); } };
+        return li;
+      };
+      list.replaceChildren(...mine.map((e, i) => build(e, i)));
+      alist.replaceChildren(...theirs.map((e, i) => build(e, mine.length + i)));
+      admin.hidden = !theirs.length;
+      noneEl.textContent = !mine.length ? (all.length ? 'No course in your list matches.' : '')
+        : matched > shown.length ? (matched - shown.length) + ' more in your list. Keep typing.' : '';
+      hilite(false);
+      showMeta();
+    };
+    const applyCourses = (r) => {
+      loading = false;
+      if (!r) return;
+      all = r.list.map(prep); cv = r.version; updated = r.updated; refreshing = r.refreshing;
+      accounts = r.accounts || [];
+      render();
+    };
+    const focusSearch = () => setTimeout(() => { search.focus(); search.select(); }, 0);
+    search.addEventListener('input', () => { sel = 0; list.scrollTop = 0; render(); });
+    search.addEventListener('keydown', (e) => {
+      e.stopPropagation();           // Canvas has its own keyboard shortcuts: keep typing to ourselves
+      if (e.key === 'ArrowDown') { sel = Math.min(sel + 1, entries.length - 1); hilite(true); e.preventDefault(); }
+      else if (e.key === 'ArrowUp') { sel = Math.max(sel - 1, 0); hilite(true); e.preventDefault(); }
+      else if (e.key === 'Enter' && entries[sel]) go(entries[sel], e.ctrlKey || e.metaKey || e.shiftKey);
+      else if (e.key === 'Escape') { if (search.value) { search.value = ''; sel = 0; render(); } else search.blur(); }
+    });
+    search.addEventListener('keyup', (e) => e.stopPropagation());
+    search.addEventListener('keypress', (e) => e.stopPropagation());
+
+    const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
+    const navWork = btn('Audit', () => setView('work'), '');
+    const nav = el('div', '', [navFind, navWork], 'nav');
+
     const foot = el('div', 'Read-only. Nothing leaves this machine.', [], 'foot');
-    const box = el('div', '', [bar, landing, work, foot], 'box');
+    const box = el('div', '', [bar, nav, landing, find, work, foot], 'box');
     root.appendChild(box);
 
     let open = sessionStorage.getItem('audit_open') !== '0';
@@ -133,7 +276,11 @@
     const paint = () => {
       box.classList.toggle('closed', !open);
       landing.hidden = !(open && view === 'landing');
+      find.hidden = !(open && view === 'find');
       work.hidden = !(open && view === 'work');
+      nav.hidden = !(open && view !== 'landing');
+      navFind.classList.toggle('on', view === 'find');
+      navWork.classList.toggle('on', view === 'work');
       foot.hidden = !open;
       arrow.textContent = open ? '\u00bb' : '\u00ab';
       bar.title = open ? 'Fold the panel' : 'Open Lighthouse';
@@ -171,11 +318,28 @@
       csvB.disabled = !r.csv;
       if (r.busy) status.textContent = 'Working. Stay on this tab until it finishes.';
       else if (status.textContent.startsWith('Working')) status.textContent = 'Idle.';
+      if (r.cv !== cv && !loading) { loading = true; call('courses').then(applyCourses); }
+      if (r.refreshing !== refreshing) { refreshing = r.refreshing; showMeta(); }
     };
+    // Alt+K from anywhere on the page: open the sidebar at the course search
+    const onKey = (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyK') {
+        e.preventDefault(); e.stopPropagation();
+        open = true; sessionStorage.setItem('audit_open', '1');
+        setView('find'); focusSearch();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
     document.documentElement.appendChild(host);
+    loading = true; call('courses').then(applyCourses);
     poll();
     const timer = setInterval(poll, 1000);
-    host._lhStop = () => { clearInterval(timer); host.remove(); document.documentElement.style.marginRight = ''; };
+    host._lhStop = () => {
+      clearInterval(timer);
+      document.removeEventListener('keydown', onKey, true);
+      host.remove();
+      document.documentElement.style.marginRight = '';
+    };
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);

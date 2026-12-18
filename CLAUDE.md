@@ -20,6 +20,13 @@ One exception, requested by the owner on 2026-12-18: this tool takes the LTI app
 - Teachers run it per course; it sweeps all of the teacher's courses whose SIS ID matches `BIOSX-20YZ` (X 101..399, Y start year, Z = Y + 1; read as `BIOS101-202627`, **format unconfirmed**).
 - Targets: `https://canvas.uniwebdev.co.uk` (dev), then `https://canvas.liverpool.ac.uk`.
 
+## Course switcher
+
+- Courses come from the ordinary `/courses` page (server-rendered, no paging; `my_courses_table` and `past_enrollments_table`; verified 2026-12-18 on the owner's account: 1,156 rows). `parse_courses` is tested on a fixture shaped like those rows. Favourites are not used for ranking: Canvas stars nearly everything.
+- **Admin courses** are not on that page. `/accounts/N` renders its course list with JavaScript from the API, so this program cannot read it without calling `/api/` (forbidden above). Instead: `discover_accounts` lets Canvas render `/accounts` in a spare tab and reads the links; the switcher offers "search all courses in <account>" which navigates to Canvas's own `/accounts/N?search_term=...` (verified to pre-fill and run the search). A bare number jumps to `/courses/N`.
+- Decided by the owner (2026-12-18): keep the no-API rule. Searching admin accounts *inside* the sidebar as you type would need `/api/v1/accounts/N/courses?search_term=` calls, so admin search stays a hand-off to Canvas's own page. Don't add API calls to speed it up.
+- Account IDs and names are read-only reference data kept in `data/courses.json`; unlike student data they aren't sensitive, but the file stays git-ignored with everything else in `data/`.
+
 ## Development mode
 
 `python audit.py <url> --dev` (owner's request, 2026-12-18): Chrome is started as its own process with `--remote-debugging-port=9222` on the audit profile, and this program attaches over CDP instead of owning the browser. That lets the window and login outlive restarts; `panel.js` and `assets/` are hot-swapped, and a change to `audit.py` makes the child exit with code 75 so the supervisor restarts it. The open debugging port is a local attack surface (any local process can drive the browser and the Canvas session), so it must stay **off by default** (`parse_args` is tested for that) and never be enabled for the normal run. Don't add other flags that open ports.
@@ -50,6 +57,7 @@ One exception, requested by the owner on 2026-12-18: this tool takes the LTI app
 
 ## Status
 
+- 2026-12-18 (course switcher): Courses tab (fuzzy search over 1,156 courses, Alt+K, Enter to go, course-ID jump, admin-account search handoff) built and tried live in the dev window against real Canvas: 6 admin accounts found, searches and navigation work. Phase 2 questions answered along the way: `/courses` lists everything with no paging; SSO accepts the window.
 - 2026-12-18 (latest): Lighthouse look (font, sketch, landing page) and `--dev` mode added; tested on a throwaway profile (Chrome survives restarts, live panel swap, one panel per page). Not yet used against real Canvas.
 - 2026-12-18 (later): Chrome starts under Playwright on MWS and Microsoft SSO accepts the window (owner logged in to canvas.liverpool.ac.uk). Control page replaced by an in-window panel; unit tests and a fake-Canvas smoke test pass; not yet used on real Canvas.
 - 2026-12-18: project created; phase 1 code and unit tests written on a Linux dev box, not yet run on Windows or against Canvas.

@@ -94,6 +94,78 @@ def scan(html):
     return s
 
 
+class CourseRows(HTMLParser):
+    """Rows of the /courses tables (current and past enrolments), straight from the page's HTML."""
+    TABLES = {"my_courses_table": "current", "past_enrollments_table": "past",
+              "future_enrollments_table": "future"}
+    CELLS = {"course-list-course-title-column": "name", "course-list-nickname-column": "nick",
+             "course-list-term-column": "term", "course-list-enrolled-as-column": "role",
+             "course-list-published-column": "pub"}
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self.section, self.row, self.cell = [], None, None, None
+        self.quiet = []          # stack: is each open <span> screen-reader-only text?
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        if tag == "table" and a.get("id") in self.TABLES:
+            self.section = self.TABLES[a["id"]]
+        elif tag == "tr" and self.section and "course-list-table-row" in cls:
+            self.row = {"id": "", "name": "", "nick": "", "term": "", "role": "", "pub": "",
+                        "section": self.section}
+        elif self.row is not None:
+            if tag in ("td", "th"):
+                self.cell = next((v for k, v in self.CELLS.items() if k in cls), None)
+            elif tag == "span":
+                self.quiet.append("screenreader-only" in cls)
+            elif tag == "a" and self.cell == "name":
+                m = RE_COURSE.match(urlparse(a.get("href") or "").path)
+                if m and not self.row["id"]:
+                    self.row["id"] = m.group(1)
+
+    def handle_data(self, data):
+        if self.row is not None and self.cell and not any(self.quiet):
+            self.row[self.cell] += data
+
+    def handle_endtag(self, tag):
+        if tag == "span" and self.quiet:
+            self.quiet.pop()
+        elif tag in ("td", "th"):
+            self.cell = None
+        elif tag == "tr" and self.row is not None:
+            r = {k: " ".join(v.split()) if k != "id" and k != "section" else v for k, v in self.row.items()}
+            if r["id"] and r["name"]:
+                r["pub"] = r["pub"].lower().startswith("yes")
+                self.rows.append(r)
+            self.row, self.cell, self.quiet = None, None, []
+        elif tag == "table":
+            self.section = None
+
+
+def course_year(name, term):
+    """Start year of the academic year a course belongs to: 202122-PSYC130 -> 2021; 0 if unknown."""
+    for m in re.finditer(r"(?<!\d)(20\d{2})(\d{2})(?!\d)", name):
+        if int(m.group(2)) == (int(m.group(1)) + 1) % 100:
+            return int(m.group(1))
+    m = re.search(r"(?<!\d)(20\d{2})-(\d{2})(?!\d)", term)
+    return int(m.group(1)) if m else 0
+
+
+def parse_courses(html):
+    """[{id, name, nick, term, role, pub, section, year}], current enrolments first, no duplicates."""
+    p = CourseRows()
+    p.feed(html)
+    seen, out = set(), []
+    for r in p.rows:
+        if r["id"] not in seen:
+            seen.add(r["id"])
+            r["year"] = course_year(r["name"], r["term"])
+            out.append(r)
+    return out
+
+
 def link_ids(s, pattern):
     """{id: text} for links whose path matches pattern, first sighting wins."""
     out = {}
@@ -139,6 +211,11 @@ LOG, LOCK = [], threading.Lock()
 CMDS = queue.Queue()
 STOP = threading.Event()
 BUSY = threading.Event()
+COURSES_FILE = DATA / "courses.json"
+COURSES_MAX_AGE = 24 * 3600      # re-read /courses at most daily unless asked
+COURSES = {"list": [], "updated": 0, "version": 0, "refreshing": False,
+           "accounts": None,      # admin accounts: None = not looked up yet, [] = none
+           "manual": False}       # the current refresh was asked for (look up accounts again too)
 
 
 def log(msg):
@@ -189,6 +266,89 @@ def probe(rd):
     log("SIS input present: " + (f'yes, value "{sis}"' if sis is not None else "no"))
     log(f"Course links: {len(link_ids(s, RE_COURSE))}")
     log(f"Assignment links: {len(link_ids(s, RE_ASSIGNMENT))}")
+
+
+def account_links(links):
+    """[{id, name}] from the (href, text) pairs of the rendered /accounts page: one per account."""
+    out, seen = [], set()
+    for href, text in links:
+        m = re.match(r"^/accounts/(\d+)/?$", href or "")
+        name = " ".join((text or "").split())
+        if m and name and m.group(1) not in seen:
+            seen.add(m.group(1))
+            out.append({"id": m.group(1), "name": name})
+    return out
+
+
+def discover_accounts(rd):
+    """The accounts you administer. Canvas draws that list with JavaScript, so let it render in a
+    spare tab and read the links it shows (an ordinary page; no /api/ request from here)."""
+    tab = rd.page.context.new_page()
+    try:
+        tab.goto(rd.base + "/accounts", wait_until="domcontentloaded")
+        try:
+            tab.wait_for_selector('#content a[href^="/accounts/"]', timeout=20000)
+        except Exception:
+            return []                      # not an admin anywhere
+        return account_links(tab.eval_on_selector_all(
+            '#content a[href^="/accounts/"]',
+            "els => els.map(e => [e.getAttribute('href'), e.textContent])"))
+    finally:
+        tab.close()
+
+
+def load_courses():
+    """Start-up: the last list we read, so the switcher works before Canvas is asked."""
+    try:
+        d = json.loads(COURSES_FILE.read_text(encoding="utf-8"))
+        with LOCK:
+            COURSES.update(list=d["list"], updated=d["updated"], version=1 if d["list"] else 0,
+                           accounts=d.get("accounts"))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+
+
+def courses_payload():
+    with LOCK:
+        return dict(COURSES)
+
+
+def want_courses(force=False):
+    """True (once) if a refresh should be queued now."""
+    with LOCK:
+        stale = force or not COURSES["list"] or time.time() - COURSES["updated"] > COURSES_MAX_AGE
+        if not stale or COURSES["refreshing"] or BUSY.is_set():
+            return False
+        COURSES["refreshing"], COURSES["manual"] = True, bool(force)
+        return True
+
+
+def refresh_courses(rd):
+    """Read the ordinary /courses page and keep name, term and role for each course."""
+    try:
+        log("Reading your course list...")
+        courses = parse_courses(rd.get(PATH_COURSES))
+        if not courses:
+            return log("No courses found on that page: has its layout changed?")
+        with LOCK:
+            accounts, look = COURSES["accounts"], COURSES["manual"] or COURSES["accounts"] is None
+        if look:
+            try:
+                accounts = discover_accounts(rd)
+                log(f"{len(accounts)} admin account(s) found.")
+            except Exception as e:
+                log(f"Could not read your admin accounts: {e}")
+        now = time.time()
+        DATA.mkdir(exist_ok=True)
+        COURSES_FILE.write_text(json.dumps({"updated": now, "list": courses, "accounts": accounts}),
+                                encoding="utf-8")
+        with LOCK:
+            COURSES.update(list=courses, updated=now, accounts=accounts, version=COURSES["version"] + 1)
+        cur = sum(c["section"] == "current" for c in courses)
+        log(f"{len(courses)} courses ({cur} current, {len(courses) - cur} past).")
+    finally:
+        with LOCK:
+            COURSES["refreshing"] = False
 
 
 def sweep(rd):
@@ -304,7 +464,13 @@ def install_panel(ctx, base):
                 start = 0
             with LOCK:
                 lines, nxt = LOG[start:], len(LOG)
-            return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists()}
+                cv, refreshing = COURSES["version"], COURSES["refreshing"]
+            return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists(),
+                    "cv": cv, "refreshing": refreshing}
+        if op in ("courses", "refresh"):
+            if want_courses(force=(op == "refresh")):
+                CMDS.put(("courses", source["page"]))
+            return courses_payload()
         if op in COMMANDS:
             if BUSY.is_set():
                 log("Busy: wait for the current task or press Stop.")
@@ -407,6 +573,7 @@ def main():
     from playwright.sync_api import sync_playwright
 
     PROFILE.mkdir(parents=True, exist_ok=True)
+    load_courses()
     with sync_playwright() as p:
         if dev:
             if not cdp_up():
@@ -450,7 +617,7 @@ def main():
                 STOP.clear()
                 BUSY.set()
                 try:
-                    (probe if cmd == "probe" else sweep)(Reader(tab, base))
+                    {"probe": probe, "run": sweep, "courses": refresh_courses}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:

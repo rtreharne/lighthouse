@@ -71,6 +71,79 @@ class Tests(unittest.TestCase):
         js = audit.PANEL_FILE.read_text(encoding="utf-8")
         self.assertIn("_lhStop", js)          # a hot swap must stop the old panel's polling
 
+    COURSES_HTML = """
+    <table id="my_courses_table"><tr><th>Course</th></tr>
+      <tr class="course-list-table-row ">
+        <td class="course-list-star-column"><span class=" course-list-favoritable"><i class="course-list-favorite-icon icon-star"></i>
+          <span class="screenreader-only">Click to remove Fake Course from the courses menu.</span></span></td>
+        <th scope="row" class="course-list-course-title-column course-list-no-left-border ">
+          <span aria-hidden="true" class="course-color-block"></span>
+          <a href="/courses/101" title="x"><span class="name"> 202627-BIOS101 -  Intro   to Biology </span></a></th>
+        <td class="course-list-nickname-column"> Bio one </td>
+        <td class="course-list-term-column"> 2026-27 Academic Year </td>
+        <td class="course-list-enrolled-as-column"> Teacher </td>
+        <td class="course-list-published-column "><span title="published">Yes</span><span class="screenreader-only">This course has been published.</span></td>
+      </tr>
+      <tr class="course-list-table-row ">
+        <td class="course-list-star-column"></td>
+        <th class="course-list-course-title-column"><a href="/courses/102"><span class="name">(VITAL) - 202021-LIFE714 - Research Skills</span></a></th>
+        <td class="course-list-nickname-column"> </td>
+        <td class="course-list-term-column"><span class="screenreader-only">Default term</span></td>
+        <td class="course-list-enrolled-as-column">Student</td>
+        <td class="course-list-published-column "><span>No</span></td>
+      </tr></table>
+    <table id="past_enrollments_table">
+      <tr class="course-list-table-row ">
+        <td class="course-list-star-column"></td>
+        <th class="course-list-course-title-column"><a href="/courses/101"><span class="name">dup of 101</span></a></th>
+        <td class="course-list-term-column"> 2025-26 Academic Year </td>
+      </tr>
+      <tr class="course-list-table-row ">
+        <td class="course-list-star-column"></td>
+        <th class="course-list-course-title-column"><a href="/courses/103"><span class="name">Old Genetics</span></a></th>
+        <td class="course-list-nickname-column"></td>
+        <td class="course-list-term-column"> 2023-24 Academic Year </td>
+        <td class="course-list-enrolled-as-column"> TA </td>
+        <td class="course-list-published-column "><span>Yes</span></td>
+      </tr></table>
+    <table id="my_groups_table"><tr class="course-list-table-row"><th class="course-list-course-title-column"><a href="/courses/999"><span class="name">not a course</span></a></th></tr></table>"""
+
+    def test_parse_courses(self):
+        cs = audit.parse_courses(self.COURSES_HTML)
+        self.assertEqual([c["id"] for c in cs], ["101", "102", "103"])    # no duplicates, groups ignored
+        a, b, c = cs
+        self.assertEqual(a["name"], "202627-BIOS101 - Intro to Biology")  # whitespace tidied
+        self.assertEqual((a["nick"], a["term"], a["role"], a["pub"], a["section"], a["year"]),
+                         ("Bio one", "2026-27 Academic Year", "Teacher", True, "current", 2026))
+        self.assertEqual((b["term"], b["role"], b["pub"], b["year"]), ("", "Student", False, 2020))
+        self.assertEqual((c["section"], c["role"], c["year"]), ("past", "TA", 2023))   # year from term
+
+    def test_account_links(self):
+        links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
+                 ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),
+                 ("/accounts/502/", " School of  Life Sciences 201617 "), ("/accounts/409", "again"),
+                 ("/accounts/7", ""), ("/courses/1", "not an account"), (None, "x")]
+        self.assertEqual(audit.account_links(links),
+                         [{"id": "409", "name": "School of Biosciences"},
+                          {"id": "502", "name": "School of Life Sciences 201617"}])
+
+    def test_course_year(self):
+        self.assertEqual(audit.course_year("202122-PSYC130 - X", ""), 2021)
+        self.assertEqual(audit.course_year("Room 202530 booking", "2024-25 Academic Year"), 2024)
+        self.assertEqual(audit.course_year("No year here", ""), 0)
+
+    def test_courses_refresh_is_queued_once(self):
+        old = dict(audit.COURSES)
+        try:
+            audit.COURSES.update(list=[], updated=0, refreshing=False)
+            self.assertTrue(audit.want_courses())
+            self.assertFalse(audit.want_courses())            # already on its way
+            audit.COURSES.update(list=[{"id": "1"}], updated=audit.time.time(), refreshing=False)
+            self.assertFalse(audit.want_courses())            # fresh enough
+            self.assertTrue(audit.want_courses(force=True))   # unless asked
+        finally:
+            audit.COURSES.update(old)
+
     def test_reader_refuses_api(self):
         rd = audit.Reader(page=None, base="https://c.example")
         with self.assertRaises(ValueError):

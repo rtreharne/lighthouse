@@ -30,6 +30,23 @@ The panel opens on a landing page; **Begin** shows the controls. Click its title
 to fold it sideways. The typeface is Cormorant Garamond (SIL Open Font License,
 `assets/OFL.txt`).
 
+## Course switcher
+
+The **Courses** tab searches every course on your `/courses` page (about 1,150 for one
+teacher: current and past) as you type: every word must match, word starts rank first,
+then the newest academic year. **↑/↓** move, **Enter** goes there (**Ctrl/Shift+Enter**
+opens a new tab), **Esc** clears. **Alt+K** opens the sidebar at the search from any
+Canvas page. A bare number (3+ digits) offers "Go to course N", which also works for
+courses that are in nobody's list.
+
+Admin courses aren't on your `/courses` page. The tool finds the accounts you administer
+(it lets Canvas draw `/accounts` in a spare tab for a few seconds and reads the links) and
+lists them under the results. Choose one and Canvas's own admin search opens with your
+words filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
+
+The course list is read once, kept in `data/courses.json` (git-ignored) and refreshed
+daily, or when you press **Refresh** (which also looks up your admin accounts again).
+
 ## Development (`--dev`)
 
 ```
