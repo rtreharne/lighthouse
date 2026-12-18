@@ -1,4 +1,4 @@
-# Extension audit
+# Lighthouse
 
 Read-only. Lists individual-student assignment overrides (extensions) across your
 Canvas courses whose SIS ID matches `BIOSX-20YZ` (X 101-399, Z = Y + 1).
@@ -7,7 +7,8 @@ Canvas courses whose SIS ID matches `BIOSX-20YZ` (X 101-399, Z = Y + 1).
   to Canvas yourself (SSO + MFA). Nothing is installed in your normal Chrome.
 - Reads ordinary Canvas pages through that window. No `/api/` requests from this
   program, no writes to Canvas.
-- No server beyond a control page on `127.0.0.1`. Results stay in `data/`.
+- No server at all. The controls are a small panel drawn on Canvas pages in that
+  window (bottom right; click its bar to fold it). Results stay in `data/`.
 
 ## Windows (MWS)
 
@@ -20,9 +21,31 @@ py -m venv .venv
 It drives your installed Chrome, so no browser download. If Chrome can't be
 started it falls back to Playwright's Chromium (`.venv\Scripts\playwright install chromium`).
 
-Open http://127.0.0.1:8765/, log in to Canvas in the browser window, then:
-**Probe current tab** (shows what a page exposes: keys only, no student data),
-**Run sweep**, **Download CSV**, **Clear results**.
+Log in to Canvas in the browser window; the panel appears on Canvas pages. Then:
+**Probe this page** (shows what a page exposes: keys only, no student data),
+**Run sweep**, **Stop**, **Download CSV**, **Clear results**. Stay on the tab while
+a sweep runs. Closing the window ends the program.
+
+The panel opens on a landing page; **Begin** shows the controls. Click its title bar
+to fold it sideways. The typeface is Cormorant Garamond (SIL Open Font License,
+`assets/OFL.txt`).
+
+## Development (`--dev`)
+
+```
+.venv\Scripts\python audit.py https://canvas.liverpool.ac.uk --dev
+```
+
+Chrome runs as its own program with the audit profile, so the window and its Canvas
+login survive restarts of this program. Save `panel.js` (or anything in `assets/`)
+and the sidebar is swapped into your open tab, no reload. Save `audit.py` and the
+program restarts itself, re-attaching to the same window. Close the Chrome window to
+end it. If a window from a run *without* `--dev` is still open, close it first.
+
+Trade-off: in this mode Chrome listens on `127.0.0.1:9222` for a debugger. Any program
+on this computer could use that port to drive the browser, including your Canvas
+session. It is off unless you pass `--dev`; don't leave a dev window open on a shared
+machine.
 
 To log out completely, close the program and delete `data/profile/`.
 

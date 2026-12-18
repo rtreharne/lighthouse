@@ -1,29 +1,40 @@
-"""Read-only Canvas extension audit.
+"""Lighthouse: read-only Canvas extension audit.
 
 Opens a separate Chrome window (own profile folder) for you to log in to Canvas,
 then reads ordinary Canvas pages through that window and lists individual-student
 assignment overrides for courses whose SIS ID matches BIOSX-20YZ.
 
 No /api/ requests from this program, no writes to Canvas, no data leaves this
-machine. Local control page on 127.0.0.1 only.
+machine. No server at all: the controls are a small panel drawn on Canvas pages
+in that window.
 
-Usage:  python audit.py https://canvas.liverpool.ac.uk
+Usage:  python audit.py https://canvas.liverpool.ac.uk [--dev]
+
+--dev (development only) runs Chrome as its own program, so restarting this one keeps
+the window and its login; saving panel.js updates the sidebar live; saving audit.py
+restarts this program. It makes Chrome listen on 127.0.0.1 for a debugger: see README.
 """
+import base64
 import csv
 import json
+import os
 import queue
 import re
+import shutil
+import subprocess
 import sys
 import threading
+import time
+import urllib.request
 from html.parser import HTMLParser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
 # ---- settings (change here) --------------------------------------------------
 START_YEAR = 26          # first year of the pair: 26 = 2026/27. None = any year.
 PAUSE_MS = 600           # gap between page loads
-PORT = 8765
+ASSETS = Path(__file__).parent / "assets"
+DEV_PORT = 9222          # --dev only: Chrome's debugging port, on 127.0.0.1
 DATA = Path(__file__).parent / "data"
 PROFILE = DATA / "profile"
 RESULTS = DATA / "results.csv"
@@ -239,119 +250,213 @@ def sweep(rd):
             log(f"Saved {RESULTS}")
 
 
-# ---- local control page ---------------------------------------------------------
-PAGE = """<!doctype html><meta charset=utf-8><title>Extension audit</title>
-<style>body{font:16px Georgia,serif;max-width:46rem;margin:3rem auto;padding:0 1rem}
-button{font:inherit;margin:.2rem;padding:.3rem .8rem;border:1px solid #000;background:#fff;cursor:pointer}
-pre{border:1px solid #000;padding:.8rem;min-height:14rem;max-height:30rem;overflow:auto;white-space:pre-wrap;font-size:14px}</style>
-<h1>Extension audit</h1>
-<p>Read-only. Log in to Canvas in the browser window first.</p>
-<button onclick="cmd('probe')">Probe current tab</button>
-<button onclick="cmd('run')">Run sweep</button>
-<button onclick="cmd('stop')">Stop</button>
-<a href="/csv"><button>Download CSV</button></a>
-<button onclick="cmd('clear')">Clear results</button>
-<pre id=l></pre>
-<script>
-let n=0;
-function cmd(c){fetch('/cmd/'+c,{method:'POST',headers:{'X-Audit':'1'}})}
-setInterval(async()=>{const r=await (await fetch('/log?from='+n)).json();
- if(r.lines.length){const l=document.getElementById('l');l.textContent+=r.lines.join('\\n')+'\\n';l.scrollTop=l.scrollHeight;n=r.next}},1000);
-</script>"""
+# ---- control panel: drawn on Canvas pages inside the audit window ---------------
+# panel.js is injected into every page load; it only draws itself in the top frame of
+# the Canvas host. It talks to this program through one Playwright binding
+# (window.__audit), which refuses any caller that is not the top frame of that host.
+PANEL_FILE = Path(__file__).parent / "panel.js"   # the sidebar: edit it, and --dev swaps it in live
+
+COMMANDS = ("probe", "run")
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
+def trusted_frame(frame_url, is_top, host):
+    """Only the top frame of the Canvas host may drive the program."""
+    return bool(is_top) and urlparse(frame_url or "").netloc == host
 
-    def _ok_host(self):
-        return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
 
-    def _send(self, code, body, ctype="text/html; charset=utf-8", extra=()):
-        data = body.encode() if isinstance(body, str) else body
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        for k, v in extra:
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(data)
+def render_panel(host, font=b"", sketch=b"", source=None):
+    """The panel script for one Canvas host, with the font and sketch inlined as data."""
+    js = PANEL_FILE.read_text(encoding="utf-8") if source is None else source
+    return (js.replace("__HOST__", json.dumps(host))
+            .replace("__FONT__", base64.b64encode(font).decode())
+            .replace("__SKETCH__", base64.b64encode(sketch).decode()))
 
-    def do_GET(self):
-        if not self._ok_host():
-            return self._send(403, "Forbidden")
-        path = urlparse(self.path)
-        if path.path == "/":
-            self._send(200, PAGE)
-        elif path.path == "/log":
-            start = int((path.query.split("from=") + ["0"])[1] or 0)
+
+def read_asset(name):
+    p = ASSETS / name
+    return p.read_bytes() if p.exists() else b""
+
+
+def swap_panel(ctx, host):
+    """Register the current panel for future page loads and swap it into open Canvas tabs."""
+    js = render_panel(host, read_asset("cormorant-garamond-latin.woff2"), read_asset("lighthouse.webp"))
+    ctx.add_init_script(js)
+    live = js.strip().rstrip(";")
+    for pg in ctx.pages:
+        try:
+            if urlparse(pg.url).netloc == host:
+                pg.evaluate(live)
+        except Exception as e:
+            log(f"Could not refresh a tab: {e}")
+
+
+def install_panel(ctx, base):
+    host = urlparse(base).netloc
+
+    def gate(source, op, arg=None):
+        frame = source["frame"]
+        if not trusted_frame(frame.url, frame.parent_frame is None, host):
+            return None
+        if op == "poll":
+            try:
+                start = max(0, int(arg or 0))
+            except (TypeError, ValueError):
+                start = 0
             with LOCK:
-                lines = LOG[start:]
-                nxt = len(LOG)
-            self._send(200, json.dumps({"lines": lines, "next": nxt}), "application/json")
-        elif path.path == "/csv" and RESULTS.exists():
-            self._send(200, RESULTS.read_bytes(), "text/csv",
-                       [("Content-Disposition", "attachment; filename=extensions.csv")])
-        else:
-            self._send(404, "Nothing here (run a sweep first for the CSV).")
-
-    def do_POST(self):
-        if not self._ok_host() or self.headers.get("X-Audit") != "1":
-            return self._send(403, "Forbidden")
-        name = urlparse(self.path).path.rsplit("/", 1)[-1]
-        if name == "stop":
-            STOP.set()
-        elif name == "clear":
-            RESULTS.unlink(missing_ok=True)
-            log("Results cleared.")
-        elif name in ("probe", "run"):
+                lines, nxt = LOG[start:], len(LOG)
+            return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists()}
+        if op in COMMANDS:
             if BUSY.is_set():
                 log("Busy: wait for the current task or press Stop.")
             else:
-                CMDS.put(name)
-        self._send(204, "")
+                CMDS.put((op, source["page"]))
+        elif op == "stop":
+            STOP.set()
+        elif op == "clear":
+            RESULTS.unlink(missing_ok=True)
+            log("Results cleared.")
+        elif op == "csv":
+            return RESULTS.read_text(encoding="utf-8") if RESULTS.exists() else None
+        return None
+
+    ctx.expose_binding("__audit", gate)       # before the script that calls it
+    swap_panel(ctx, host)
+
+
+# ---- development mode (--dev) --------------------------------------------------
+# Chrome runs as its own program with the audit profile, so restarting this program
+# leaves the window and its Canvas login alone. Chrome then listens for this program
+# on 127.0.0.1:DEV_PORT: any program on this computer could use that port to drive the
+# browser (and your Canvas session). That is why it is only ever on with --dev.
+RESTART = 75
+CHROME_FLAGS = []        # extra Chrome flags (tests add --headless=new)
+CHROME_PATHS = (r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+                r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+                r"%LocalAppData%\Google\Chrome\Application\chrome.exe")
+
+
+def parse_args(argv):
+    """(canvas_url, dev) or None. --dev is never the default."""
+    args = [a for a in argv if a != "--dev"]
+    if len(args) != 1 or not args[0].startswith("https://"):
+        return None
+    return args[0].rstrip("/"), len(args) != len(argv)
+
+
+def cdp_url():
+    return f"http://127.0.0.1:{DEV_PORT}"
+
+
+def cdp_up():
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # never via a proxy
+        with opener.open(cdp_url() + "/json/version", timeout=1) as r:
+            return r.status == 200
+    except OSError:
+        return False
+
+
+def start_dev_chrome(base):
+    exe = next((p for p in map(os.path.expandvars, CHROME_PATHS) if os.path.exists(p)), None)
+    exe = exe or shutil.which("chrome")
+    if not exe:
+        raise RuntimeError("Chrome not found.")
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([exe, f"--remote-debugging-port={DEV_PORT}", f"--user-data-dir={PROFILE}",
+                      "--no-first-run", "--no-default-browser-check", *CHROME_FLAGS, base],
+                     creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(60):
+        if cdp_up():
+            return
+        time.sleep(0.5)
+    raise RuntimeError("Chrome did not open its debugging port. If a Lighthouse window is already "
+                       "open from a run without --dev, close it and try again.")
+
+
+def stamps(paths):
+    return {str(p): p.stat().st_mtime_ns for p in paths if p.exists()}
+
+
+def supervise():
+    """Run the program as a child; restart it when it asks to (audit.py changed)."""
+    me = Path(__file__).resolve()
+    cmd = [sys.executable, str(me), *sys.argv[1:]]
+    env = dict(os.environ, AUDIT_CHILD="1")
+    while True:
+        code = subprocess.call(cmd, env=env)
+        if code == RESTART:
+            print("audit.py changed: restarting...", flush=True)
+            continue
+        if code == 0:
+            return 0
+        print(f"Stopped with an error (exit {code}). Fix audit.py and save to retry.", flush=True)
+        seen = stamps([me])
+        while stamps([me]) == seen:
+            time.sleep(1)
 
 
 def main():
-    if len(sys.argv) != 2 or not sys.argv[1].startswith("https://"):
+    parsed = parse_args(sys.argv[1:])
+    if not parsed:
         sys.exit(__doc__)
-    base = sys.argv[1].rstrip("/")
+    base, dev = parsed
+    if dev and not os.environ.get("AUDIT_CHILD"):
+        sys.exit(supervise())
+    host = urlparse(base).netloc
     from playwright.sync_api import sync_playwright
-
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log(f"Control page: http://127.0.0.1:{PORT}/")
 
     PROFILE.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
-        opts = dict(user_data_dir=str(PROFILE), headless=False, no_viewport=True)
-        try:
-            ctx = p.chromium.launch_persistent_context(channel="chrome", **opts)
-        except Exception as e:  # no installed Chrome: fall back to Playwright's Chromium
-            log(f"Could not start installed Chrome ({e}); using bundled Chromium.")
-            ctx = p.chromium.launch_persistent_context(**opts)
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto(base)
-        log("Log in to Canvas in the browser window, then use the control page.")
+        if dev:
+            if not cdp_up():
+                start_dev_chrome(base)
+            browser = p.chromium.connect_over_cdp(cdp_url())
+            ctx = browser.contexts[0]
+            log("Dev mode: attached to Chrome. The sidebar updates when panel.js is saved, "
+                "and audit.py restarts itself when it changes.")
+        else:
+            opts = dict(user_data_dir=str(PROFILE), headless=False, no_viewport=True)
+            try:
+                ctx = p.chromium.launch_persistent_context(channel="chrome", **opts)
+            except Exception as e:  # no installed Chrome: fall back to Playwright's Chromium
+                log(f"Could not start installed Chrome ({e}); using bundled Chromium.")
+                ctx = p.chromium.launch_persistent_context(**opts)
+        install_panel(ctx, base)
+        if not dev or not any(urlparse(pg.url).netloc == host for pg in ctx.pages):
+            (ctx.pages[0] if ctx.pages else ctx.new_page()).goto(base)
+        log("Log in to Canvas in the browser window; the Lighthouse sidebar appears on Canvas pages.")
+
+        front = lambda: [PANEL_FILE, *sorted(ASSETS.glob("*"))]
+        seen_front, seen_back, ticks = stamps(front()), stamps([Path(__file__)]), 0
         try:
             while True:
                 try:
-                    cmd = CMDS.get_nowait()
+                    cmd, tab = CMDS.get_nowait()
                 except queue.Empty:
-                    page.wait_for_timeout(300)   # also keeps the browser connection serviced
+                    if not ctx.pages:
+                        raise RuntimeError("no window")
+                    ctx.pages[0].wait_for_timeout(300)   # also keeps the browser connection serviced
+                    ticks += 1
+                    if dev and ticks % 3 == 0:
+                        now = stamps(front())
+                        if now != seen_front:
+                            seen_front = now
+                            swap_panel(ctx, host)
+                            log("Sidebar updated.")
+                        if stamps([Path(__file__)]) != seen_back:
+                            sys.exit(RESTART)
                     continue
                 STOP.clear()
                 BUSY.set()
                 try:
-                    (probe if cmd == "probe" else sweep)(Reader(page, base))
+                    (probe if cmd == "probe" else sweep)(Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:
                     BUSY.clear()
         except Exception:
             log("Browser window closed. Exiting.")
-        finally:
-            srv.shutdown()
 
 
 if __name__ == "__main__":

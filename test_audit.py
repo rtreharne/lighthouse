@@ -34,6 +34,43 @@ class Tests(unittest.TestCase):
         self.assertEqual(env["ASSIGNMENT_OVERRIDES"][0]["student_ids"], [1, 2])
         self.assertIsNone(audit.extract_env("<p>no env</p>"))
 
+    def test_panel_only_trusts_top_frame_of_canvas(self):
+        host = "canvas.example"
+        self.assertTrue(audit.trusted_frame("https://canvas.example/courses", True, host))
+        self.assertFalse(audit.trusted_frame("https://canvas.example/courses", False, host))
+        self.assertFalse(audit.trusted_frame("https://evil.example/courses", True, host))
+        self.assertFalse(audit.trusted_frame("https://canvas.example.evil.test/", True, host))
+        self.assertFalse(audit.trusted_frame("", True, host))
+
+    def test_panel_script_is_bound_to_host(self):
+        js = audit.render_panel("canvas.example")
+        self.assertIn('const HOST = "canvas.example";', js)
+        self.assertNotIn("__HOST__", js)
+        self.assertNotIn("innerHTML", js)    # log lines hold course names: text only
+
+    def test_panel_inlines_assets_as_data(self):
+        js = audit.render_panel("canvas.example", b"abc", b"xyz")
+        self.assertIn('"YWJj"', js)           # font, base64
+        self.assertIn('"eHl6"', js)           # sketch, base64
+        for placeholder in ("__HOST__", "__FONT__", "__SKETCH__"):
+            self.assertNotIn(placeholder, js)
+        self.assertNotIn("url(", js)          # nothing is fetched: Canvas's CSP has nothing to refuse
+
+    def test_shipped_assets_exist(self):
+        for name in ("cormorant-garamond-latin.woff2", "lighthouse.webp", "OFL.txt"):
+            self.assertTrue((audit.ASSETS / name).is_file(), name)
+
+    def test_dev_mode_is_never_the_default(self):
+        self.assertEqual(audit.parse_args(["https://c.example"]), ("https://c.example", False))
+        self.assertEqual(audit.parse_args(["https://c.example/", "--dev"]), ("https://c.example", True))
+        self.assertEqual(audit.parse_args(["--dev", "https://c.example"]), ("https://c.example", True))
+        for bad in ([], ["--dev"], ["http://c.example"], ["https://a", "https://b"]):
+            self.assertIsNone(audit.parse_args(bad), bad)
+
+    def test_panel_replaces_itself_when_reloaded(self):
+        js = audit.PANEL_FILE.read_text(encoding="utf-8")
+        self.assertIn("_lhStop", js)          # a hot swap must stop the old panel's polling
+
     def test_reader_refuses_api(self):
         rd = audit.Reader(page=None, base="https://c.example")
         with self.assertRaises(ValueError):
