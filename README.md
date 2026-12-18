@@ -52,6 +52,14 @@ mean "or"; a course must pass both filters (either may be empty). It is saved in
 `data/scope.json`, applies to the switcher and to **Run sweep** (which then only visits those
 courses), and **Show all** removes it. Admin-account search is unaffected.
 
+**Find admin courses** (appears under the limit once one is set) adds the courses of your
+admin accounts that match the limit, including ones you are not enrolled on, to the
+switcher (marked "Admin"). For each account it opens Canvas's own admin course search in a
+spare tab, searching for the term (or the code words if there is no term), reads every page
+of results and applies the limit. About 1.5 minutes for one academic year across six
+accounts; the courses are kept in `data/courses.json`. Search again after changing the limit
+or when new courses appear. Courses you are enrolled on are not duplicated.
+
 The course list is read once, kept in `data/courses.json` (git-ignored) and refreshed
 daily, or when you press **Refresh** (which also looks up your admin accounts again).
 

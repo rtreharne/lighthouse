@@ -140,6 +140,34 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(audit.clean_scope({"codes": ["x"] * 99})["codes"]), audit.SCOPE_MAX[0])
         self.assertEqual(audit.clean_scope({"terms": ["x" * 500]})["terms"][0], "x" * audit.SCOPE_MAX[1])
 
+    def test_admin_courses(self):
+        rows = [{"href": "/courses/76915", "name": " 202425-BIOS101 -  Biology Core Concepts", "status": "Published",
+                 "sis": "BIOS101-202425", "term": "2024-25 Academic Year"},
+                {"href": "/courses/76915/settings", "name": "Settings for x", "status": "", "sis": "", "term": ""},
+                {"href": "/courses/5", "name": "", "status": "Published", "sis": "", "term": ""},
+                {"href": "/courses/9", "name": "202627-LIFE101 - Cells", "status": "Unpublished", "sis": "", "term": ""}]
+        got = audit.admin_courses(rows)
+        self.assertEqual([(c["id"], c["name"], c["pub"], c["role"], c["year"]) for c in got],
+                         [("76915", "202425-BIOS101 - Biology Core Concepts", True, "Admin", 2024),
+                          ("9", "202627-LIFE101 - Cells", False, "Admin", 2026)])
+        scope = audit.clean_scope({"codes": ["BIOS"], "terms": ["202425"]})
+        self.assertEqual([c["id"] for c in got if audit.in_scope(c, scope)], ["76915"])
+
+    def test_admin_courses_merge_into_payload(self):
+        mine = {"id": "1", "name": "202627-BIOS101 - A", "nick": "", "term": "2026-27", "role": "Teacher"}
+        theirs = [dict(mine, id="1", role="Admin"), dict(mine, id="2", name="202627-BIOS201 - B", role="Admin"),
+                  dict(mine, id="3", name="202627-ARCH103 - C", role="Admin")]
+        old = (dict(audit.COURSES), dict(audit.SCOPE))
+        try:
+            audit.COURSES.update(list=[mine], admin=theirs)
+            audit.SCOPE.update(codes=["BIOS"], terms=[])
+            p = audit.courses_payload()
+            self.assertEqual([(c["id"], c["role"]) for c in p["list"]], [("1", "Teacher"), ("2", "Admin")])
+            self.assertEqual((p["admin"], p["total"]), (2, 3))      # mine wins; the ARCH one is limited out of the list
+        finally:
+            audit.COURSES.clear(); audit.COURSES.update(old[0])
+            audit.SCOPE.clear(); audit.SCOPE.update(old[1])
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),

@@ -72,6 +72,9 @@
     .sb:empty { display: none; }
     .limiton { margin: 0 0 6px; font-size: 14px; color: #1a1a1a; overflow-wrap: anywhere; }
     .limiton:empty { display: none; }
+    .adminline { margin: 0 0 8px; font-size: 14px; color: #8a8a8a; }
+    .adminline:empty { display: none; }
+    .adminline .lnk { font-size: 14px; margin: 0; }
     .limited { margin: 4px 0 10px; }
     .hint { margin: 0 0 6px; font-size: 14px; color: #8a8a8a; }
     .flabel { display: block; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; margin: 8px 0 0; }
@@ -178,6 +181,9 @@
     // limit: a code filter and a term filter; commas inside one mean "or", and a course must pass both
     const limitB = btn('Limit', () => toggleLimit(), 'lnk');
     const limitOn = el('p', '', [], 'limiton');
+    const adminB = btn('Find admin courses', () => { finding = true; showMeta(); call('admin').then(applyCourses); }, 'lnk');
+    const adminNote = el('span');
+    const adminLine = el('p', '', [adminNote, adminB], 'adminline');
     const field = (label, placeholder) => {
       const i = el('input', '', [], 'limitbox');
       i.type = 'text'; i.placeholder = placeholder; i.spellcheck = false; i.autocomplete = 'off';
@@ -198,11 +204,12 @@
       el('p', 'Commas mean \u201cor\u201d. Code matches the course code only (BIOS101), term the year (202627 or 2026-27).', [], 'hint'),
       codeL, termL, el('div', '', [applyB, noLimitB], 'row')], 'limited');
     limitEd.hidden = true;
-    const find = el('div', '', [search, el('p', '', [metaText, refreshB, limitB], 'meta'), limitOn, limitEd, list, noneEl, admin], 'find');
+    const find = el('div', '', [search, el('p', '', [metaText, refreshB, limitB], 'meta'), limitOn, adminLine, limitEd, list, noneEl, admin], 'find');
 
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
     let accounts = [], entries = [];      // entries: everything selectable, your courses first, then the admin accounts
+    let finding = false, note = '', adminCount = 0, adminFor = '';   // the search of your admin accounts
     let scope = {codes: [], terms: []}, total = 0;   // the saved limit, and how many courses there are without it
     const limited = () => scope.codes.length > 0 || scope.terms.length > 0;
     const describe = () => [scope.codes.length ? 'code ' + scope.codes.join(' or ') : '',
@@ -246,6 +253,13 @@
       refreshB.hidden = refreshing;
       limitB.textContent = limited() ? 'Limit: on' : 'Limit';
       limitOn.textContent = limited() ? 'Only ' + describe() : '';
+      const now = describe().replace(/\s+/g, ' ');
+      adminLine.hidden = !limited() || !accounts.length;
+      adminB.hidden = finding;
+      adminB.textContent = adminCount ? 'Search again' : 'Find admin courses';
+      adminNote.textContent = finding ? (note || 'Searching your admin accounts...') + ' '
+        : adminCount ? adminCount + ' more from your admin accounts' + (adminFor && adminFor !== now ? ' (limit changed since)' : '') + '. '
+        : 'Courses you administer but are not on. ';
     };
     const go = (entry, newTab) => {
       if (newTab) window.open(entry.url, '_blank', 'noopener'); else location.href = entry.url;
@@ -299,6 +313,7 @@
       all = r.list.map(prep); cv = r.version; updated = r.updated; refreshing = r.refreshing;
       accounts = r.accounts || [];
       scope = r.scope || {codes: [], terms: []}; total = r.total || all.length;
+      adminCount = r.admin || 0; adminFor = r.admin_for || ''; finding = !!r.finding;
       render();
     };
     const focusSearch = () => setTimeout(() => { search.focus(); search.select(); }, 0);
@@ -370,6 +385,7 @@
       else if (status.textContent.startsWith('Working')) status.textContent = 'Idle.';
       if (r.cv !== cv && !loading) { loading = true; call('courses').then(applyCourses); }
       if (r.refreshing !== refreshing) { refreshing = r.refreshing; showMeta(); }
+      if (r.finding !== finding || (r.finding && r.note !== note)) { finding = r.finding; note = r.note; showMeta(); }
     };
     // Alt+K from anywhere on the page: open the sidebar at the course search
     const onKey = (e) => {

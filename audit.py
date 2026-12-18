@@ -28,7 +28,7 @@ import time
 import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 # ---- settings (change here) --------------------------------------------------
 START_YEAR = 26          # first year of the pair: 26 = 2026/27. None = any year.
@@ -218,7 +218,10 @@ COURSES_FILE = DATA / "courses.json"
 COURSES_MAX_AGE = 24 * 3600      # re-read /courses at most daily unless asked
 COURSES = {"list": [], "updated": 0, "version": 0, "refreshing": False,
            "accounts": None,      # admin accounts: None = not looked up yet, [] = none
-           "manual": False}       # the current refresh was asked for (look up accounts again too)
+           "manual": False,       # the current refresh was asked for (look up accounts again too)
+           "admin": [], "admin_for": "",   # courses found in those accounts, and the limit they were found for
+           "finding": False, "note": ""}   # a search of the accounts is running, and where it has got to
+ADMIN_MAX_PAGES = 100             # admin search pages read per account and search word (15 courses a page)
 
 
 def log(msg):
@@ -365,7 +368,8 @@ def load_courses():
         d = json.loads(COURSES_FILE.read_text(encoding="utf-8"))
         with LOCK:
             COURSES.update(list=d["list"], updated=d["updated"], version=int(time.time()) if d["list"] else 0,   # new each run, so open sidebars reload
-                           accounts=d.get("accounts"))
+                           accounts=d.get("accounts"), admin=d.get("admin") or [],
+                           admin_for=d.get("admin_for") or "")
     except (OSError, ValueError, KeyError, TypeError):
         pass
 
@@ -374,11 +378,21 @@ def courses_payload():
     """What the sidebar sees: the courses inside the saved scope, plus how many there are in all."""
     with LOCK:
         p, scope = dict(COURSES), {k: list(v) for k, v in SCOPE.items()}
+    mine = {c["id"] for c in p["list"]}
+    extra = [c for c in p.pop("admin") if c["id"] not in mine]      # admin courses you are not enrolled on
+    p["admin"], p["list"] = len(extra), p["list"] + extra
     p["total"] = len(p["list"])
     p["scope"] = scope
     if scope["codes"] or scope["terms"]:
         p["list"] = [c for c in p["list"] if in_scope(c, scope)]
     return p
+
+
+def save_courses():
+    with LOCK:
+        d = {k: COURSES[k] for k in ("updated", "list", "accounts", "admin", "admin_for")}
+    DATA.mkdir(exist_ok=True)
+    COURSES_FILE.write_text(json.dumps(d), encoding="utf-8")
 
 
 def want_courses(force=False):
@@ -389,6 +403,94 @@ def want_courses(force=False):
             return False
         COURSES["refreshing"], COURSES["manual"] = True, bool(force)
         return True
+
+
+JS_ADMIN_ROWS = """() => [...document.querySelectorAll('#content tr')].map(tr => {
+  const a = [...tr.querySelectorAll('a')].find(x => /^\\/courses\\/\\d+$/.test(x.getAttribute('href') || ''));
+  if (!a) return null;
+  const c = [...tr.children].map(td => td.innerText.replace(/\\s+/g, ' ').trim());
+  return {href: a.getAttribute('href'), name: a.textContent.trim(), status: c[0] || '', sis: c[2] || '', term: c[3] || ''};
+}).filter(Boolean)"""
+JS_ADMIN_NEXT = """() => { const b = [...document.querySelectorAll('#content button')].find(x => /next page/i.test(x.textContent));
+  if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false; b.click(); return true; }"""
+
+
+def admin_courses(rows):
+    """Course dicts, shaped like the ones from /courses, from the rows of an admin account's course list."""
+    out = []
+    for r in rows:
+        m = re.match(r"^/courses/(\d+)$", r.get("href") or "")
+        name = " ".join((r.get("name") or "").split())
+        if m and name:
+            term = r.get("term") or ""
+            out.append({"id": m.group(1), "name": name, "nick": "", "term": term, "role": "Admin",
+                        "pub": (r.get("status") or "").lower().startswith("published"),
+                        "section": "admin", "year": course_year(name, term)})
+    return out
+
+
+def admin_search(rd, tab, acct, word, found):
+    """Let Canvas's own course search for `word` in one account and read every page of its answer."""
+    tab.goto(f"{rd.base}/accounts/{acct['id']}?search_term={quote(word)}", wait_until="domcontentloaded")
+    try:
+        tab.wait_for_selector('#content tr a[href^="/courses/"]', timeout=10000)
+    except Exception:
+        return                                   # nothing matches in this account
+    for page in range(ADMIN_MAX_PAGES):
+        if STOP.is_set():
+            return
+        rows = tab.evaluate(JS_ADMIN_ROWS)
+        found.update({c["id"]: c for c in admin_courses(rows)})
+        with LOCK:
+            COURSES["note"] = f"{acct['name']}: {word}, page {page + 1} ({len(found)} courses)"
+        if not rows or not tab.evaluate(JS_ADMIN_NEXT):
+            return
+        try:
+            tab.wait_for_function(
+                """first => { const a = document.querySelector('#content tr a[href^="/courses/"]');
+                              return a && a.getAttribute('href') !== first; }""",
+                arg=rows[0]["href"], timeout=6000)
+        except Exception:
+            return                               # the page did not change: that was the last one
+        rd.pause()
+
+
+def find_admin_courses(rd):
+    """The courses of your admin accounts that match the saved limit, including ones you are not
+    enrolled on. Canvas draws those lists with JavaScript, so each search runs in a spare tab on
+    Canvas's own admin page and we read what it shows (no /api/ request from here)."""
+    try:
+        with LOCK:
+            scope, accounts = {k: list(v) for k, v in SCOPE.items()}, list(COURSES["accounts"] or [])
+        # search by term when there is one (a year picks out far fewer courses than a code word like
+        # LIFE, which also sits in titles); the code filter is applied to what comes back
+        words = list(dict.fromkeys(t.replace("-", "") for t in scope["terms"])) or scope["codes"]
+        if not words:
+            return log("Set a limit first (Code or Term), so only the courses you care about are searched for.")
+        if not accounts:
+            return log("No admin accounts known yet: press Refresh to look them up.")
+        log(f"Searching {len(accounts)} admin account(s) for: {scope_text(scope)}.")
+        found, tab = {}, rd.page.context.new_page()
+        try:
+            for acct in accounts:
+                for word in words:
+                    if STOP.is_set():
+                        return log("Stopped.")
+                    before = len(found)
+                    admin_search(rd, tab, acct, word, found)
+                    log(f"  {acct['name']}, {word}: {len(found) - before} courses read")
+                    rd.pause()
+        finally:
+            tab.close()
+        keep = [c for c in found.values() if in_scope(c, scope)]
+        with LOCK:
+            mine = {c["id"] for c in COURSES["list"]}
+            COURSES.update(admin=keep, admin_for=scope_text(scope), version=COURSES["version"] + 1)
+        save_courses()
+        log(f"{len(keep)} courses match the limit ({sum(c['id'] not in mine for c in keep)} not on your own list).")
+    finally:
+        with LOCK:
+            COURSES.update(finding=False, note="")
 
 
 def refresh_courses(rd):
@@ -406,12 +508,9 @@ def refresh_courses(rd):
                 log(f"{len(accounts)} admin account(s) found.")
             except Exception as e:
                 log(f"Could not read your admin accounts: {e}")
-        now = time.time()
-        DATA.mkdir(exist_ok=True)
-        COURSES_FILE.write_text(json.dumps({"updated": now, "list": courses, "accounts": accounts}),
-                                encoding="utf-8")
         with LOCK:
-            COURSES.update(list=courses, updated=now, accounts=accounts, version=COURSES["version"] + 1)
+            COURSES.update(list=courses, updated=time.time(), accounts=accounts, version=COURSES["version"] + 1)
+        save_courses()
         cur = sum(c["section"] == "current" for c in courses)
         log(f"{len(courses)} courses ({cur} current, {len(courses) - cur} past).")
     finally:
@@ -539,14 +638,25 @@ def install_panel(ctx, base):
             with LOCK:
                 lines, nxt = LOG[start:], len(LOG)
                 cv, refreshing = COURSES["version"], COURSES["refreshing"]
+                finding, note = COURSES["finding"], COURSES["note"]
             return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists(),
-                    "cv": cv, "refreshing": refreshing}
+                    "cv": cv, "refreshing": refreshing, "finding": finding, "note": note}
         if op in ("courses", "refresh"):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
             return courses_payload()
         if op == "scope":
             set_scope(arg)
+            return courses_payload()
+        if op == "admin":
+            with LOCK:
+                start = not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if start:
+                    COURSES["finding"] = True
+            if start:
+                CMDS.put(("admin", source["page"]))
+            else:
+                log("Busy: wait for the current task or press Stop.")
             return courses_payload()
         if op in COMMANDS:
             if BUSY.is_set():
@@ -695,7 +805,8 @@ def main():
                 STOP.clear()
                 BUSY.set()
                 try:
-                    {"probe": probe, "run": sweep, "courses": refresh_courses}[cmd](Reader(tab, base))
+                    {"probe": probe, "run": sweep, "courses": refresh_courses,
+                     "admin": find_admin_courses}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:
