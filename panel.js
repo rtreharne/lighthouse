@@ -72,11 +72,30 @@
     .adminline { margin: 0 0 12px; font-size: 14px; color: #8a8a8a; }
     .adminline:empty { display: none; }
     .adminline .lnk { font-size: 14px; margin: 0; }
+    .tools { display: flex; align-items: baseline; gap: 16px; }
+    .fullb { font-size: 17px; line-height: 1; cursor: pointer; }
+    .fullb:hover { color: #1a1a1a; }
+    .closed .fullb { display: none; }
+    .full { width: 100vw; border-left: 0; }
+    .full .find, .full .work { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+    .full .find .list { margin: 0 -28px; }
+    .full .nav { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+    .full .landing { padding-top: 24px; }
+    .full .stud { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; grid-template-rows: auto auto auto minmax(0, 1fr);
+                  column-gap: 44px; max-width: 1180px; }
+    .full .stud > .eyebrow, .full .stud > .search, .full .stud > .meta { grid-column: 1; }
+    .full .stud > .list { grid-column: 1; grid-row: 4; }
+    .full .stud > .none { grid-column: 1; grid-row: 5; }
+    .full .stud > .detail { grid-column: 2; grid-row: 1 / span 5; margin: 0; padding: 0 0 16px 28px; border-left: 1px solid #e6e6e6; }
+    .full .detail .back { display: none; }
+    .list, .detail, pre { overscroll-behavior: contain; }
     .limited { margin: 4px 0 10px; }
     .detail { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 4px 18px 12px; }
     .sname { font-size: 24px; line-height: 1.2; margin: 8px 0 2px; }
     .sb2 { margin: 0 0 6px; font-size: 14.5px; color: #8a8a8a; }
     .cline { font-size: 16px; line-height: 1.3; margin: 4px 0 0; overflow-wrap: anywhere; }
+    .cline a { color: #1a1a1a; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
+    .cline a:hover { text-decoration-color: #1a1a1a; }
     .detail .sb { font-size: 13.5px; color: #8a8a8a; margin: 0 0 6px; overflow-wrap: anywhere; }
     .hint { margin: 0 0 6px; font-size: 14px; color: #8a8a8a; }
     .flabel { display: block; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; margin: 8px 0 0; }
@@ -121,7 +140,10 @@
 
     const mark = el('span', 'LIGHTHOUSE', [], 'mark');
     const arrow = el('span');
-    const bar = el('div', '', [mark, arrow], 'bar');
+    const fullB = el('span', '\u2922', [], 'fullb');          // expand to the whole window / back
+    fullB.setAttribute('role', 'button');
+    fullB.onclick = (e) => { e.stopPropagation(); setFull(!full); };
+    const bar = el('div', '', [mark, el('span', '', [fullB, arrow], 'tools')], 'bar');
 
     // landing view
     const sketch = el('canvas', '', [], 'sketch');
@@ -230,7 +252,7 @@
     const sdetail = el('div', '', [], 'detail');
     sdetail.hidden = true;
     const studentsView = el('div', '', [
-      el('p', 'Students', [], 'eyebrow'), ssearch, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find');
+      el('p', 'Students', [], 'eyebrow'), ssearch, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find stud');
 
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
@@ -370,7 +392,7 @@
       const d = await call('student', id);
       if (!d) return;
       const lines = [];
-      const back = btn('\u2039 Back to results', () => { sdetail.hidden = true; slist.hidden = false; snone.hidden = false; ssearch.focus(); }, 'lnk');
+      const back = btn('\u2039 Back to results', () => { sdetail.hidden = true; slist.hidden = false; snone.hidden = false; ssearch.focus(); }, 'lnk back');
       lines.push(back, el('p', d.name, [], 'sname'), el('p', d.number ? 'Student number ' + d.number : 'No 9-digit number on file (' + (d.sis || 'no SIS ID') + ')', [], 'sb2'),
         el('p', 'Support plan: not checked yet (plan file and Canvas marker still to be set up)', [], 'sb2'));
       lines.push(el('p', 'Courses (' + d.courses.length + ')', [], 'alab'));
@@ -385,11 +407,20 @@
         if (x.lock_days && Number(x.lock_days) > 0) bits.push('closes +' + x.lock_days + ' d');
         if (!bits.length) bits.push('due ' + dateText(x.due));
         const shared = Number(x.shared_with) > 5 ? ' \u00b7 with ' + x.shared_with + ' students' : '';
-        lines.push(el('div', '', [el('div', x.assignment_title || 'Assignment', [], 'cline'),
+        // a real link to the assignment (numeric ids only), so ctrl-click and middle-click work too
+        const title = el('div', '', [], 'cline');
+        if (/^\d+$/.test(x.course_id) && /^\d+$/.test(x.assignment_id)) {
+          const a = el('a', x.assignment_title || 'Assignment');
+          a.href = '/courses/' + x.course_id + '/assignments/' + x.assignment_id;
+          a.onclick = () => { if (full) setFull(false); };      // from full page, drop back to the sidebar so Canvas shows
+          a.target = '_blank'; a.rel = 'noopener noreferrer';   // new tab: this page (and the student list) stays as it is
+          title.appendChild(a);
+        } else title.textContent = x.assignment_title || 'Assignment';
+        lines.push(el('div', '', [title,
           el('div', x.course_name + ' \u00b7 ' + bits.join(', ') + shared, [], 'sb')]));
       });
       sdetail.replaceChildren(...lines);
-      sdetail.hidden = false; slist.hidden = true; snone.hidden = true;
+      sdetail.hidden = false; slist.hidden = !full ? true : false; snone.hidden = !full ? true : false;
     };
     const renderStudents = () => {
       slist.replaceChildren(...shits.map((h, i) => {
@@ -453,10 +484,17 @@
     const box = el('div', '', [bar, nav, landing, find, studentsView, adminView, work, foot], 'box');
     root.appendChild(box);
 
+    let full = sessionStorage.getItem('audit_full') === '1';
     let open = sessionStorage.getItem('audit_open') !== '0';
     let view = sessionStorage.getItem('audit_view') || 'landing';
     const paint = () => {
+      const big = full && open;                                  // full page: Lighthouse covers the Canvas page
       box.classList.toggle('closed', !open);
+      box.classList.toggle('full', big);
+      fullB.hidden = !open;
+      fullB.textContent = big ? '\u2923' : '\u2922';
+      fullB.title = big ? 'Back to the sidebar (Esc)' : 'Full page';
+      document.documentElement.style.overflow = big ? 'hidden' : '';
       const v = view === 'admin' && !accounts.length ? 'find' : view;    // no admin accounts: no Admin view
       landing.hidden = !(open && v === 'landing');
       find.hidden = !(open && v === 'find');
@@ -473,7 +511,11 @@
       arrow.textContent = open ? '\u00bb' : '\u00ab';
       bar.title = open ? 'Fold the panel' : 'Open Lighthouse';
       // push the page left so the sidebar never covers Canvas content
-      document.documentElement.style.marginRight = (open ? W_OPEN : W_SHUT) + 'px';
+      document.documentElement.style.marginRight = big ? '' : (open ? W_OPEN : W_SHUT) + 'px';
+    };
+    const setFull = (on) => {
+      full = on; sessionStorage.setItem('audit_full', on ? '1' : '0'); paint();
+      if (!on || view === 'find') focusSearch();
     };
     const setView = (v) => { view = v; sessionStorage.setItem('audit_view', v); paint(); };
     bar.onclick = () => { open = !open; sessionStorage.setItem('audit_open', open ? '1' : '0'); paint(); };
@@ -514,6 +556,7 @@
     };
     // Alt+K from anywhere on the page: open the sidebar at the course search
     const onKey = (e) => {
+      if (e.key === 'Escape' && full && open) { e.preventDefault(); e.stopPropagation(); setFull(false); return; }
       if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyK') {
         e.preventDefault(); e.stopPropagation();
         open = true; sessionStorage.setItem('audit_open', '1');
@@ -531,6 +574,7 @@
       document.removeEventListener('keydown', onKey, true);
       host.remove();
       document.documentElement.style.marginRight = '';
+      document.documentElement.style.overflow = '';
     };
   };
 

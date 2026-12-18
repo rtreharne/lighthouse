@@ -1,4 +1,6 @@
+import csv
 import unittest
+from pathlib import Path
 
 import audit
 
@@ -219,6 +221,26 @@ class Tests(unittest.TestCase):
         self.assertIn(audit.TOKEN, audit.render_panel("canvas.example"))
         self.assertNotIn("__TOKEN__", audit.render_panel("canvas.example"))
         self.assertIn("other-secret", audit.render_panel("canvas.example", token="other-secret"))
+
+    def test_student_detail_has_assignment_ids(self):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        res = d / "results.csv"
+        row = dict.fromkeys(audit.COLUMNS, "")
+        row.update(course_id="7", course_name="C", assignment_id="55", assignment_title="Essay",
+                   student_canvas_id="9", shared_with="1", is_extension="True")
+        with res.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, audit.COLUMNS); w.writeheader(); w.writerow(row)
+        old = (audit.RESULTS, dict(audit.STUDENTS))
+        try:
+            audit.RESULTS = res
+            audit.STUDENTS.update(by_id={"9": {"id": "9", "name": "N", "sis": "", "number": "", "courses": ["7"]}}, courses={})
+            ext = audit.student_detail("9")["extensions"]
+            self.assertEqual((ext[0]["course_id"], ext[0]["assignment_id"]), ("7", "55"))
+            self.assertIn("/courses/' + x.course_id + '/assignments/' + x.assignment_id", Path(audit.PANEL_FILE).read_text(encoding="utf-8"))
+        finally:
+            audit.RESULTS = old[0]
+            audit.STUDENTS.clear(); audit.STUDENTS.update(old[1])
 
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),

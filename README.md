@@ -46,6 +46,12 @@ there are any, an **Admin** tab appears; if there are none, the tab is not shown
 It lists your accounts: type your words and choose one, and Canvas's own admin search opens
 with them filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
 
+## Full page
+
+The expand button (arrows, top right of the sidebar) makes Lighthouse fill the whole window, hiding the
+Canvas page behind it; press it again, or Esc outside a text box, to go back to the sidebar. In full page
+mode the Students tab shows the results on the left and the chosen student's page on the right.
+
 ## Students
 
 The **Students** tab finds a student across every course inside your limit. Press **Read students**
@@ -54,7 +60,8 @@ end and keeps each student's name, Canvas ID and 9-digit number (the digits insi
 Courses read in the last day are skipped, so Stop and carry on later without losing anything.
 It is slow: about 40 seconds for a course of 500 students. Then type a name or a student number
 (any part of it) to get matches; choose one for their courses and every extension that names them
-in the last sweep (cohort-wide ones are marked "with N students"). Support-plan matching comes next.
+in the last sweep (cohort-wide ones are marked "with N students"). Each extension's assignment title is a link to that
+assignment in Canvas (ctrl-click opens it in a new tab). Support-plan matching comes next.
 The index is `data/students.json`; it holds student names and numbers, so it stays on this machine
 (git-ignored) and is never uploaded.
 

@@ -548,7 +548,8 @@ def student_detail(sid):
         with RESULTS.open(newline="", encoding="utf-8") as f:
             for r in csv.DictReader(f):
                 if r["student_canvas_id"] == sid:
-                    extensions.append({k: r[k] for k in ("course_name", "assignment_title", "base_due", "due",
+                    extensions.append({k: r[k] for k in ("course_id", "assignment_id", "course_name", "assignment_title",
+                                                          "base_due", "due",
                                                           "due_days", "lock_days", "shared_with", "is_extension")})
     return {"id": sid, "name": e["name"], "number": e["number"], "sis": e["sis"], "courses": courses,
             "extensions": extensions, "swept": swept}
