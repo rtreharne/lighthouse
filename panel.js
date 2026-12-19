@@ -102,6 +102,9 @@
     .ext .xr { padding: 12px 0; border-bottom: 1px solid #e6e6e6; }
     .ext .xr .nm { font: 500 14px/1.35 ${SANS}; overflow-wrap: anywhere; }
     .ext .xr .sb { font: 400 12px/1.5 ${SANS}; color: #8a8a8a; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .ext .xr .nm a { color: inherit; text-decoration: none; }
+    .ext .xr .nm a:hover { text-decoration: underline; text-underline-offset: 2px; }
+    .ext .xr .sb a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
     .ext .xr .acts { margin-top: 8px; }
     .ext .xr .acts .lnk { margin-right: 16px; }
     .ext .who { font: 400 12px/1.7 ${SANS}; color: #1a1a1a; margin-top: 8px; overflow-wrap: anywhere; }
@@ -990,6 +993,14 @@
       el('p', 'Extensions', [], 'eyebrow'),
       el('p', 'A preview only: nothing is written to Canvas. It uses what the last Sync read (tick Extensions, Assignments and Students).', [], 'hint'),
       eSum, eBody], 'find settings');
+    const courseLink = (a) => {                                 // a plain link to the course, in a new tab
+      const l = el('a', a.course); l.href = '/courses/' + encodeURIComponent(a.course_id); l.target = '_blank'; l.rel = 'noopener';
+      return l;
+    };
+    const assignLink = (a) => {                                 // a plain link to the assignment, in a new tab
+      const l = el('a', a.title); l.href = '/courses/' + encodeURIComponent(a.course_id) + '/assignments/' + encodeURIComponent(a.id); l.target = '_blank'; l.rel = 'noopener';
+      return l;
+    };
     async function loadExt() {
       const r = await call('ext_plan');
       if (!r) { eSum.textContent = 'Could not build the preview.'; return; }
@@ -1015,8 +1026,8 @@
             if (a.manual !== null && a.manual !== undefined) acts.append(btn('Back to automatic', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: null}); loadExt(); }, 'lnk'));
           }
           if (a.add_n) acts.append(btn('Who', () => { who.hidden = !who.hidden; }, 'lnk'));
-          const row = el('div', '', [el('div', a.title, [], 'nm'),
-            el('div', a.course + ' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' already named' : '')), [], 'sb'),
+          const row = el('div', '', [el('div', '', [assignLink(a)], 'nm'),
+            el('div', '', [courseLink(a), document.createTextNode(' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' already named' : '')))], 'sb'),
             acts, who], 'xr');
           parts.push(row);
         });
