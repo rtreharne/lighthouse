@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, urlparse
@@ -1643,6 +1643,82 @@ def check_after(prior, after, idx, added):
     return bad
 
 
+def _same_time(a, b):
+    if not a or not b:
+        return not a and not b
+    try:
+        return datetime.fromisoformat(a.replace("Z", "+00:00")) == datetime.fromisoformat(b.replace("Z", "+00:00"))
+    except ValueError:
+        return a == b
+
+
+def check_created(prior, after, added, days):
+    """What is wrong after a new extensions override was saved: exactly one new override, naming exactly `added`, with the assignment's
+    own due and available-from dates and a close date `days` later (an hour either way for clock changes); nothing else changed."""
+    (p_ov, p_a), (a_ov, a_a) = prior, after
+    if len(a_ov) != len(p_ov) + 1:
+        return ["the number of overrides is not one more than before"]
+    bad = [] if p_a == a_a else ["the assignment's own dates changed"]
+    old = {o["id"]: o for o in p_ov}
+    new = [o for o in a_ov if o["id"] not in old]
+    if len(new) != 1 or any(o != old[o["id"]] for o in a_ov if o["id"] in old):
+        return bad + ["an existing override changed, or the new one could not be told apart"]
+    n = new[0]
+    if n["student_ids"] != sorted(str(i) for i in added):
+        bad.append("the new override does not name exactly the students added")
+    if not _same_time(n["due_at"], p_a["due_at"]) or not _same_time(n["unlock_at"], p_a["unlock_at"]):
+        bad.append("the new override's due or available-from date differs from the assignment's")
+    d, _ = shift(p_a["lock_at"], n["lock_at"])
+    if d is None or abs(d - days) > 0.05:
+        bad.append("the new override's close date is not %d days later" % days)
+    return bad
+
+
+def put_date(tab, box, text):
+    box.click()
+    box.press("Control+a")
+    box.press_sequentially(text, delay=40)
+    box.press("Tab")
+    tab.wait_for_timeout(500)
+
+
+def put_time(tab, box, text):
+    box.click()
+    box.press("Control+a")
+    box.press_sequentially(text, delay=40)
+    tab.wait_for_timeout(700)
+    opt = [o for o in tab.locator("[role='option']").all() if o.inner_text().strip().startswith(text)]
+    if opt:
+        opt[0].click()
+    else:
+        box.press("Enter")
+    tab.wait_for_timeout(500)
+
+
+def pick_students(tab, card, todo, entry, res):
+    """Type each student's number into the card's Assign To box and pick the match; counts what was added and skipped."""
+    inp = card.locator("input[data-testid='assignee_selector']")
+    for t in todo:
+        if STOP.is_set():
+            return False
+        n0 = card.locator(TAG_SEL).count()
+        inp.click()
+        inp.press_sequentially(t["number"], delay=60)
+        tab.wait_for_timeout(2500)
+        opt = next((o for o in tab.locator("[role='option']").all() if t["number"] in o.inner_text()), None)
+        if opt is None:
+            res["skipped"] += 1
+            inp.fill("")
+            continue
+        opt.click()
+        tab.wait_for_timeout(700)
+        if card.locator(TAG_SEL).count() == n0 + 1:
+            entry["added"].append(str(t["id"]))
+        else:
+            res["skipped"] += 1
+    return True
+
+
 def load_ext_log():
     try:
         d = json.loads(EXT_LOG.read_text(encoding="utf-8")).get("entries") or []
@@ -1695,14 +1771,17 @@ def apply_extension(rd, aid):
     row = next((r for r in plan["assignments"] if r["id"] == aid), None)
     if not row or not row["state"].startswith("included") or not row["add_n"]:
         return done("the preview no longer shows anything to add to that assignment.")
-    if row["new_override"]:
-        return done("this assignment has no extensions override yet; creating one is not built.")
     todo = [t for t in row["add_all"] if t["number"]]
     res["skipped"] = row["add_n"] - len(todo)
     tab = rd.page.context.new_page()
     try:
         env = edit_form(tab, rd.base, row["course_id"], aid)
         idx = pick_extension_override(env)
+        if row["new_override"]:
+            if idx is not None:
+                return done("an extensions override exists now; refresh the preview.")
+            tab = create_extension(rd, tab, row, env, todo, res, done, plan["days"])
+            return res
         if idx is None:
             return done("could not tell which override holds the extensions (none, or several).")
         prior = override_state(env)
@@ -1715,25 +1794,8 @@ def apply_extension(rd, aid):
                  "override_index": idx, "prior": prior[0], "prior_dates": prior[1], "added": [], "status": "planned"}
         entries = load_ext_log() + [entry]
         save_ext_log(entries)                                   # the prior state is on disk before anything is changed
-        inp = card.locator("input[data-testid='assignee_selector']")
-        for t in todo:
-            if STOP.is_set():
-                return done("stopped before saving; nothing was changed.")
-            n0 = card.locator(TAG_SEL).count()
-            inp.click()
-            inp.press_sequentially(t["number"], delay=60)
-            tab.wait_for_timeout(2500)
-            opt = next((o for o in tab.locator("[role='option']").all() if t["number"] in o.inner_text()), None)
-            if opt is None:
-                res["skipped"] += 1
-                inp.fill("")
-                continue
-            opt.click()
-            tab.wait_for_timeout(700)
-            if card.locator(TAG_SEL).count() == n0 + 1:
-                entry["added"].append(str(t["id"]))
-            else:
-                res["skipped"] += 1
+        if not pick_students(tab, card, todo, entry, res):
+            return done("stopped before saving; nothing was changed.")
         if not entry["added"]:
             entry["status"] = "nothing added"
             save_ext_log(entries)
@@ -1761,6 +1823,99 @@ def apply_extension(rd, aid):
             pass
 
 
+def create_extension(rd, tab, row, env, todo, res, done, days):
+    """No extensions override yet: add one card on the form (the students, the assignment's own due and available-from dates, the
+    close date `days` later), save, read back. The assignment must have a close date to move."""
+    aid, a = row["id"], env.get("ASSIGNMENT") or {}
+    if not a.get("lock_at"):
+        return done("this assignment has no close date to move later; nothing was changed.")
+    cards = tab.locator(CARD_SEL)
+    if cards.count() < 1 or "Everyone" not in cards.nth(0).inner_text():
+        return done("the form's first card is not the 'Everyone' card; nothing was changed.")
+    vals = cards.nth(0).evaluate("c => [...c.querySelectorAll('input')].slice(1).map(i => i.value)")
+    if len(vals) != 6 or not vals[4] or not vals[5]:
+        return done("could not read the assignment's dates from the form; nothing was changed.")
+    prior = override_state(env)
+    entry = {"id": str(int(time.time() * 1000)), "when": time.time(), "title": row["title"], "course_id": row["course_id"], "assignment_id": aid,
+             "created": True, "days": days, "prior": prior[0], "prior_dates": prior[1], "added": [], "status": "planned"}
+    entries = load_ext_log() + [entry]
+    save_ext_log(entries)
+    tab.locator("[data-testid='add-card']").click()
+    tab.wait_for_timeout(2000)
+    card = cards.nth(cards.count() - 1)
+    if not pick_students(tab, card, todo, entry, res):
+        return done("stopped before saving; nothing was changed.")
+    if not entry["added"]:
+        entry["status"] = "nothing added"
+        save_ext_log(entries)
+        return done(f"none of the {len(todo)} students could be found in the form; nothing was changed.")
+    boxes = card.locator("input")
+    due_d, due_t, un_d, un_t, lock_d, lock_t = vals
+    if due_d:
+        put_date(tab, boxes.nth(1), due_d)
+        put_time(tab, boxes.nth(2), due_t)
+    if un_d:
+        put_date(tab, boxes.nth(3), un_d)
+        put_time(tab, boxes.nth(4), un_t)
+    new_close = datetime.strptime(lock_d, "%d %b %Y") + timedelta(days=days)
+    put_date(tab, boxes.nth(5), f"{new_close.day} {new_close.strftime('%b %Y')}")
+    put_time(tab, boxes.nth(6), lock_t)
+    if card.locator("input").evaluate_all("e => e.slice(1).map(i => i.value)") != [due_d, due_t, un_d, un_t, f"{new_close.day} {new_close.strftime('%b %Y')}", lock_t]:
+        return done("the dates on the new card did not take; nothing was saved.")
+    save_form(tab)
+    entry["status"] = "saved"
+    save_ext_log(entries)
+    tab.close()
+    tab = rd.page.context.new_page()
+    env2 = edit_form(tab, rd.base, row["course_id"], aid)
+    after = override_state(env2)
+    bad = check_created(prior, after, entry["added"], days)
+    old_ids = {o["id"] for o in prior[0]}
+    entry["override_id"] = next((o["id"] for o in after[0] if o["id"] not in old_ids), None)
+    entry["after"] = after[0]
+    entry["status"] = "mismatch" if bad else "applied"
+    save_ext_log(entries)
+    res.update(added=len(entry["added"]), entry=entry["id"])
+    if bad:
+        done("saved, but the page read back differently (" + "; ".join(bad) + "). Check it and undo if needed.")
+    else:
+        done(f"created an extensions override with {len(entry['added'])} student(s), closing {days} days later; {res['skipped']} skipped. Read back: as intended.", True)
+    return tab
+
+
+def undo_created(rd, entries, entry, res, done):
+    """Take a created override away again (its trash button on the form) and read back that the page equals the recorded state."""
+    tab = rd.page.context.new_page()
+    try:
+        env = edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"])
+        now = override_state(env)
+        mine = [o for o in now[0] if o["id"] == entry.get("override_id")]
+        if len(mine) != 1 or mine[0]["student_ids"] != sorted(entry["added"]):
+            return done("that override has been changed since; remove it by hand on Canvas.")
+        names = {str(s["id"]): s.get("name", "") for o in env["ASSIGNMENT_OVERRIDES"] if o.get("id") == entry["override_id"] for s in o.get("students") or [] if isinstance(s, dict)}
+        cards = [c for c in tab.locator(CARD_SEL).all() if c.locator(TAG_SEL).count() == len(entry["added"]) and "Everyone" not in c.inner_text()]
+        for sid in entry["added"]:
+            cards = [c for c in cards if c.locator(TAG_SEL, has_text=names.get(sid) or "\x00").count() == 1]
+        if len(cards) != 1:
+            return done("could not tell which card is the created override; nothing was changed.")
+        cards[0].locator("[data-testid='delete-card-button']").click()
+        tab.wait_for_timeout(800)
+        save_form(tab)
+        tab.close()
+        tab = rd.page.context.new_page()
+        after = override_state(edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"]))
+        bad = [] if after == (entry["prior"], entry["prior_dates"]) else ["the page does not match the recorded prior state"]
+        entry["status"] = "undo mismatch" if bad else "undone"
+        save_ext_log(entries)
+        res["added"] = len(entry["added"])
+        return done("; ".join(bad) if bad else "removed the created override. Read back: matches the state before.", not bad)
+    finally:
+        try:
+            tab.close()
+        except Exception:
+            pass
+
+
 def undo_extension(rd, entry_id):
     """Take the students an apply added out of the override again and read back that it matches the recorded prior state."""
     res = {"ok": False, "kind": "undo", "added": 0, "skipped": 0, "message": ""}
@@ -1775,6 +1930,8 @@ def undo_extension(rd, entry_id):
     entry = next((e for e in entries if e["id"] == str(entry_id)), None)
     if not entry or entry.get("status") not in ("applied", "mismatch", "saved") or not entry.get("added"):
         return done("there is nothing to undo for that entry.")
+    if entry.get("created"):
+        return undo_created(rd, entries, entry, res, done)
     tab = rd.page.context.new_page()
     try:
         env = edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"])

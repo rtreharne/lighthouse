@@ -516,6 +516,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(p["additions"], 0)
         self.assertEqual(audit.student_rows([{"id": "5", "role": "Student", "name": "N", "status": "Inactive"}])[0]["status"], "Inactive")
 
+    def test_created_override_check(self):
+        base = {"due_at": "2027-01-11T11:00:00+00:00", "lock_at": "2027-01-18T11:00:00+00:00", "unlock_at": None}
+        other = {"id": 7, "student_ids": ["9"], "unassign": False, "due_at": None, "lock_at": None, "unlock_at": None}
+        prior = ([other], base)
+        def new(**kw):
+            o = {"id": 8, "student_ids": ["1", "2"], "unassign": False, "due_at": "2027-01-11T11:00:00Z", "lock_at": "2027-01-25T11:00:00+00:00", "unlock_at": None}
+            o.update(kw)
+            return ([other, o], base)
+        self.assertEqual(audit.check_created(prior, new(), ["2", "1"], 7), [])                      # as intended (Z and +00:00 are the same time)
+        self.assertTrue(audit.check_created(prior, new(student_ids=["1"]), ["1", "2"], 7))          # a student missing
+        self.assertTrue(audit.check_created(prior, new(due_at="2027-01-12T11:00:00+00:00"), ["1", "2"], 7))   # the due date moved
+        self.assertTrue(audit.check_created(prior, new(lock_at="2027-02-01T11:00:00+00:00"), ["1", "2"], 7))  # wrong number of days
+        self.assertEqual(audit.check_created(prior, new(lock_at="2027-01-25T12:00:00+00:00"), ["1", "2"], 7), [])   # an hour of clock change is allowed
+        self.assertTrue(audit.check_created(prior, ([other], base), ["1", "2"], 7))                 # nothing was created
+        self.assertTrue(audit.check_created(prior, ([dict(other, student_ids=["9", "5"]), new()[0][1]], base), ["1", "2"], 7))   # an old override changed
+        self.assertTrue(audit.check_created(prior, (new()[0], dict(base, lock_at="2027-01-19T11:00:00+00:00")), ["1", "2"], 7))  # the assignment's dates changed
+
     def test_default_days_and_exempt_choices(self):
         import tempfile
         old = (audit.DATA, audit.SETTINGS_FILE, audit.EXT_FILE)
