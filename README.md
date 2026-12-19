@@ -1,16 +1,213 @@
 # Lighthouse
 
-Read-only. Lists individual-student assignment overrides (extensions) across the courses
-inside your saved limit (see Limit below), including admin courses you are not enrolled on.
+Lighthouse helps you work with your Canvas courses: find courses fast, list assignments with deadlines, read
+submissions (grades, rubric marks, comments, markers), build a **moderation report** with a sample to check, and
+find individual extensions. It is **read-only**: it never changes anything in Canvas.
 
-- Opens its own Chrome window (separate profile in `data/profile/`); you log in
-  to Canvas yourself (SSO + MFA). Nothing is installed in your normal Chrome.
-- Reads ordinary Canvas pages through that window. No `/api/` requests from this
-  program, no writes to Canvas.
-- No server at all. The controls are a small panel drawn on Canvas pages in that
-  window (bottom right; click its bar to fold it). Results stay in `data/`.
+It runs on your own computer, in a Chrome window of its own. You log in to Canvas yourself. Nothing is uploaded
+anywhere; everything it learns stays in a `data` folder next to the program.
 
-## Windows (MWS)
+**Jump to:** [Windows (MWS)](#install-on-a-university-windows-computer-mws) · [Linux](#install-on-linux) ·
+[First run](#first-run) · [Problems](#if-something-goes-wrong) · [Updating and removing](#updating-removing-and-logging-out) ·
+[What it does](#course-switcher) · [For the person who builds the download](#building-the-download-maintainers)
+
+---
+
+## Before you start
+
+You need three things. Check them first and the install takes about two minutes.
+
+| You need | How to check | If you don't have it |
+|---|---|---|
+| **Google Chrome** | Windows: press the Windows key, type `chrome`. Linux: type `google-chrome --version` in a terminal. | Install it from <https://www.google.com/chrome/>. On a university computer use Software Center / the app catalogue, or ask IT. |
+| **The download** (a `.zip` for Windows, a `.tar.gz` for Linux) | See step 1 of your section below. | Ask the person who gave you this guide. |
+| **Your Canvas login** | You can already sign in to Canvas in your normal browser. | You sign in yourself, in Lighthouse's own window, the first time. Lighthouse never sees your password. |
+
+You do **not** need: admin rights, Python, an internet connection for the install itself (Windows), or any change to
+your normal Chrome. Lighthouse does not install anything into your normal Chrome or its extensions.
+
+---
+
+## Install on a university Windows computer (MWS)
+
+### 1. Download the file
+
+1. Open <https://github.com/rtreharne/lighthouse/releases/latest> in any browser.
+2. Under **Assets**, click **`lighthouse-windows-x64.zip`**. It is about 56 MB.
+3. When it has downloaded, find it in your **Downloads** folder.
+
+### 2. Extract it (this step matters)
+
+1. **Right-click** `lighthouse-windows-x64.zip` and choose **Extract All...**.
+2. Click **Browse...** and choose a folder you own, such as **Documents**. Click **Select Folder**, then **Extract**.
+3. A folder called `lighthouse` appears. Open it. You should see files called `INSTALL.bat`, `INSTALL.txt`,
+   `audit.py` and folders called `python`, `wheels` and `assets`.
+
+> Do **not** double-click things while still looking *inside* the zip: Windows lets you open a zip like a folder,
+> but nothing will work from there. Always use **Extract All** first.
+>
+> Do **not** extract to `C:\Program Files` or a shared drive. Your own Documents folder is right.
+
+### 3. Run the installer
+
+1. In the `lighthouse` folder, **double-click `INSTALL.bat`**.
+2. If Windows shows a blue **"Windows protected your PC"** box: click **More info**, then **Run anyway**. (It says
+   this about any file from the internet. The program is not signed.)
+3. A black window opens and prints lines such as *Installing Playwright from the wheels in this folder...*. Wait.
+   It takes under a minute.
+4. It is finished when you see:
+
+   ```
+   Playwright ok
+   Playwright driver ok (Node v...)
+   Found a browser: C:\Program Files\Google\Chrome\Application\chrome.exe
+   Created ...\Desktop\Lighthouse.lnk
+   Created ...\Start Menu\Programs\Lighthouse.lnk
+   Done. Start Lighthouse from its shortcut (Desktop or Start menu)...
+   ```
+
+5. Press any key to close the window.
+
+If the black window shows `No Chrome, Chromium or Edge found`, install Chrome (see *Before you start*). You do not
+need to run the installer again.
+
+If `INSTALL.bat` is blocked or does nothing: click the address bar of the `lighthouse` folder window, type `cmd`,
+press **Enter**, and in the black window that opens type this and press **Enter**:
+
+```
+python\python.exe install.py
+```
+
+### 4. Start Lighthouse
+
+Double-click **Lighthouse** on your Desktop, or press the Windows key, type `Lighthouse` and press **Enter**.
+Now go to [First run](#first-run).
+
+---
+
+## Install on Linux
+
+Tested on Ubuntu 24.04 (the install, the checks and the unit tests). A full desktop launch with Chrome has not been
+tried on Linux yet, so tell the maintainer if a step here does not match what you see.
+
+You need Python 3.9 or newer (Ubuntu and Fedora already have it) and a Chrome-family browser. In a terminal:
+
+```
+python3 --version
+google-chrome --version
+```
+
+If `python3` is missing: `sudo apt install python3` (Debian/Ubuntu) or `sudo dnf install python3` (Fedora).
+If there is no browser, install Google Chrome from <https://www.google.com/chrome/>. Chromium and Edge are also
+picked up if Chrome is absent.
+
+### 1. Download
+
+Open <https://github.com/rtreharne/lighthouse/releases/latest> and download
+**`lighthouse-linux-x64.tar.gz`** (about 59 MB), or, in a terminal:
+
+```
+cd ~
+curl -L -O https://github.com/rtreharne/lighthouse/releases/latest/download/lighthouse-linux-x64.tar.gz
+```
+
+### 2. Extract and install
+
+```
+cd ~
+tar xzf lighthouse-linux-x64.tar.gz
+cd lighthouse
+./install.sh
+```
+
+No `sudo` is needed. It finishes with `Done.` and writes a launcher into your application menu. If it says
+`Playwright's driver will not start ... libatomic`, run `sudo apt install libatomic1` (Debian/Ubuntu) and then
+`./install.sh` again.
+
+### 3. Start Lighthouse
+
+Open your application menu and search for **Lighthouse**, or run `~/lighthouse/start-lighthouse.sh`.
+Now go to [First run](#first-run).
+
+---
+
+## First run
+
+1. **A Chrome window opens** and takes you to Canvas. This is Lighthouse's own window; your normal Chrome is not
+   touched. It looks like ordinary Chrome.
+2. **Sign in to Canvas** in that window (at the University of Liverpool: your usual Microsoft sign-in and the
+   multi-factor prompt). You only do this once: the window remembers you.
+3. A slim **Lighthouse panel** appears down the right-hand side of every Canvas page, with a lighthouse picture.
+   Click **Begin**.
+4. Click **Limit** (next to **Refresh**) and narrow things to what you teach, so you do not wade through
+   thousands of courses. For example **Code** `BIOS, LIFE` and **Term** `202627`, then **Apply**. Commas mean "or".
+5. Use the tabs: **Courses** (search as you type, **Enter** to go there), **Students**, **Assignments**, **Admin**
+   (only if you administer accounts) and **Sync**. In **Sync**, tick what you want to read (assignments,
+   submissions, students) and press **Sync now**. It shows a log and a progress bar with an estimate of the time
+   left, and can be stopped at any time.
+6. Open an assignment on the **Assignments** tab, press **Read submissions**, then **Moderation report**.
+7. The small diagonal-arrows button (⤢) at the top of the panel makes Lighthouse fill the whole window; press **Esc** to go back.
+
+**To quit:** close the Lighthouse Chrome window. Only one Lighthouse window can run at a time.
+
+**Your data** is in the `data` folder inside the `lighthouse` folder: courses, students, grades and your moderation
+notes. It is confidential student data. Do not email it, upload it or put it in a shared folder.
+
+---
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `INSTALL.bat` says **`python\python.exe is missing`** | You ran it from inside the zip. Close it, **Extract All** first (step 2), then run it again. |
+| The black window flashes and disappears | Open the `lighthouse` folder, click its address bar, type `cmd`, press Enter, then type `python\python.exe install.py` and press Enter. You can now read the message. |
+| **"Windows protected your PC"** | Click **More info** then **Run anyway**. |
+| The antivirus or IT policy blocks `python.exe` | Stop. Do not try to get round it. Ask IT whether the program may run, and show them this guide. |
+| **`No Chrome, Chromium or Edge found`** | Install Google Chrome, then start Lighthouse (no need to re-run the install). |
+| **`Playwright's driver will not start`** (Linux) | `sudo apt install libatomic1`, then `./install.sh` again. |
+| You double-click the shortcut and nothing happens | Open `data\lighthouse.log` in the `lighthouse` folder (Notepad is fine). It says why. Also check no other Lighthouse window is already open, even a hidden one: close it and try again. |
+| Chrome opens but there is **no panel** | The panel only appears on Canvas pages, after you have signed in. Sign in, or click the Canvas address. |
+| Canvas asks you to sign in every time | Do not delete the `data\profile` folder; that is where the login is kept. |
+| The panel says something is "busy" | A read is running. Wait, or press **Stop** on the **Sync** tab. |
+| Courses are missing | Press **Refresh** on the **Courses** tab, and check your **Limit** (press **Show all** to remove it). |
+
+If it is still stuck, send the maintainer the last lines of `data\lighthouse.log`. They contain counts and course
+codes, never student names.
+
+---
+
+## Updating, removing and logging out
+
+- **Update:** download the new zip or tarball, extract it to a **new** folder, install it, then copy your old
+  `data` folder into the new `lighthouse` folder if you want to keep your courses and notes. Then delete the old folder.
+- **Remove the shortcuts:** Windows: `python\python.exe install.py --remove` in the folder. Linux: `python3 install.py --remove`.
+- **Remove Lighthouse completely:** do the step above, then delete the `lighthouse` folder. This also deletes
+  your `data` folder, so copy anything you want to keep first.
+- **Log Lighthouse out of Canvas:** close its window and delete the `data/profile` folder.
+- **A different Canvas site:** install with `--url`, for example
+  `python\python.exe install.py --url https://canvas.example.ac.uk` (Linux: `python3 install.py --url ...`).
+  The default is `https://canvas.liverpool.ac.uk`.
+
+---
+
+## Building the download (maintainers)
+
+The files users download are made from this repository and are **not** stored in it. To make them (needs internet,
+Python 3.9+ and `pip install playwright`; users never do this):
+
+```
+git clone https://github.com/rtreharne/lighthouse.git
+cd lighthouse
+python tools/build_bundle.py            # both; or add "windows" or "linux"
+```
+
+This writes `dist/lighthouse-windows-x64.zip` (the official embeddable Python 3.12 from python.org, checked against a
+pinned SHA-256, plus the Playwright wheels, the app and `install.py`) and `dist/lighthouse-linux-x64.tar.gz` (the
+Playwright wheels for Python 3.10 to 3.13 and the app; any other Python falls back to PyPI). Publish both as assets of a
+GitHub release so the links above work. `INSTALL.bat`, `install.sh`, `INSTALL.txt` and `install.py` live in `tools/`.
+Nothing from `data/` is ever bundled. The installer options: `--url`, `--no-shortcuts`, `--remove`.
+
+**Running from source instead** (developers; needs Python 3.9+):
 
 ```
 py -m venv .venv
@@ -18,34 +215,10 @@ py -m venv .venv
 .venv\Scripts\python audit.py https://canvas.liverpool.ac.uk
 ```
 
-It drives your installed Chrome, so no browser download. If Chrome can't be
-started it falls back to Playwright's Chromium (`.venv\Scripts\playwright install chromium`).
+(Linux: `python3 -m venv .venv && .venv/bin/pip install playwright && .venv/bin/python audit.py https://canvas.liverpool.ac.uk`.)
+`install-shortcuts.ps1` makes the Windows shortcuts for a source checkout. See *Development* below for `--dev`.
 
-Log in to Canvas in the browser window; the panel appears on Canvas pages. Then:
-**Probe this page** (shows what a page exposes: keys only, no student data),
-**Run sweep** (needs a limit first), **Stop**, **Download CSV**, **Clear results**. Stay on the tab while
-a sweep runs. It opens only assignments Canvas marks "Multiple Dates" (those with overrides),
-three pages at a time: about 5 seconds a course. Closing the window ends the program.
-
-The panel opens on a landing page; **Begin** shows the controls. Click its title bar
-to fold it sideways. The typeface is Cormorant Garamond (SIL Open Font License,
-`assets/OFL.txt`).
-
-## Installing from a bundle (for other people)
-
-`python tools/build_bundle.py` (needs internet; users never do) writes two files to `dist/`:
-
-- `lighthouse-windows-x64.zip` (about 56 MB): its own Python 3.12 (the official embeddable one), the Playwright
-  wheels, the app and an installer. The user extracts it somewhere they own, double-clicks `INSTALL.bat` (or runs
-  `python\python.exe install.py`), and gets a Desktop and Start-menu shortcut. No admin rights, no internet, no
-  system Python. Chrome must be installed.
-- `lighthouse-linux-x64.tar.gz` (about 59 MB): the Playwright wheels for Python 3.10 to 3.13 and the app. The user runs
-  `./install.sh` (Python 3.9+; any other Python falls back to PyPI). It writes a `.desktop` launcher and `start-lighthouse.sh`.
-  Needs Chrome, Chromium or Edge, and on a minimal system `libatomic1` for Playwright's Node (the installer says so).
-
-`install.py --url https://...` changes the Canvas address, `--remove` takes the shortcuts away, `--no-shortcuts` skips them.
-Nothing under `data/` is ever bundled. Tested 2026-12-19: Windows bundle installed and started on a clean folder;
-Linux bundle installed and passed the unit tests on Ubuntu 24.04 (WSL); a real Linux desktop launch is untried.
+---
 
 ## Course switcher
 
@@ -64,14 +237,12 @@ with them filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
 
 ## Start from an icon
 
-`install-shortcuts.ps1` puts a **Lighthouse** shortcut on your Desktop and in the Start menu, so you can start it
-by double-clicking, or by typing "Lighthouse" into Windows search. Run it once from the project folder in
-PowerShell (`.\install-shortcuts.ps1`; add `-Remove` to take them away, `-Url` for another Canvas address).
-It starts the normal program, not `--dev`, with no console window; what it would have printed goes to
-`data/lighthouse.log` (replaced each run, git-ignored). Close the Lighthouse Chrome window to quit. Only one
-Lighthouse window can use the profile at a time, so close a `--dev` window before using the icon.
-The icon is `assets/lighthouse.ico`, drawn by `make_icon.py` (run it again to change the design).
-To pin it to the taskbar, right-click the shortcut or the running window and choose Pin.
+The installer makes a **Lighthouse** shortcut on the Desktop and in the Start menu (Windows search finds it), or an
+application-menu entry on Linux. It starts the normal program, not `--dev`, with no console window; what it would have
+printed goes to `data/lighthouse.log` (replaced each run). Close the Lighthouse Chrome window to quit. Only one
+Lighthouse window can use the profile at a time, so close a `--dev` window before using the icon. From a source
+checkout, `install-shortcuts.ps1` does the same job (`-Remove`, `-Url`). The icon is `assets/lighthouse.ico`, drawn
+by `make_icon.py`. To pin it to the taskbar, right-click the shortcut or the running window and choose Pin.
 
 ## Full page
 
