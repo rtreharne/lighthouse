@@ -9,9 +9,7 @@
 <meta name="theme-color" content="#ffffff">
 <style>
 @font-face { font-family: "Cormorant Garamond"; font-weight: 300 700; font-style: normal; font-display: swap; src: url(assets/cormorant-garamond-latin.woff2) format("woff2"); }
-@font-face { font-family: Inter; font-weight: 400; font-style: normal; font-display: swap; src: url(assets/inter-latin-400-normal.woff2) format("woff2"); }
-@font-face { font-family: Inter; font-weight: 500; font-style: normal; font-display: swap; src: url(assets/inter-latin-500-normal.woff2) format("woff2"); }
-:root { --ink: #1a1a1a; --muted: #8a8a8a; --line: #e6e6e6; --rule: #c8c8c8; --serif: "Cormorant Garamond", Garamond, "EB Garamond", Georgia, serif; --sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; }
+:root { --ink: #1a1a1a; --muted: #8a8a8a; --line: #e6e6e6; --rule: #c8c8c8; --serif: "Cormorant Garamond", Garamond, "EB Garamond", Georgia, serif; --sans: var(--serif); }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: #fff; color: var(--ink); font: 500 18px/1.55 var(--serif); -webkit-font-smoothing: antialiased; }
@@ -22,30 +20,31 @@ h1 { margin: 0; font-weight: 500; font-size: clamp(27px, 7vw, 34px); letter-spac
 h1 span { display: inline-block; animation: unveil 1.6s cubic-bezier(.2,.6,.2,1) both; animation-delay: calc(1.2s + var(--i) * .09s); }
 .rule { width: 64px; height: 1px; background: var(--rule); margin: 16px auto 0; animation: draw .9s cubic-bezier(.4,0,.2,1) 2.8s both; }
 .lede { color: var(--muted); font-size: 20px; margin: 18px 0 6px; max-width: 28em; }
-.sub { font: 400 14px/1.5 var(--sans); color: var(--muted); margin: 0 0 30px; }
+.sub { font: 500 17px/1.5 var(--sans); color: var(--muted); margin: 0 0 30px; }
 .downloads { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
 .btn { display: inline-block; font: 500 12px/1 var(--serif); letter-spacing: .25em; text-transform: uppercase; color: #fff; background: var(--ink); border: 1px solid var(--ink); padding: 14px 24px; text-decoration: none; }
 .btn:hover, .btn:focus-visible { background: #000; }
 .btn.alt { background: #fff; color: var(--ink); }
 .btn.alt:hover { background: #f6f6f6; }
-.small { font: 400 12.5px/1.5 var(--sans); color: var(--muted); margin: 12px 0 0; }
+.small { font: 500 15px/1.5 var(--sans); color: var(--muted); margin: 12px 0 0; }
 .small a, .guide a, footer a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: .2em; }
 .small a:hover, .guide a:hover, footer a:hover { text-decoration-color: var(--ink); }
 section { margin-top: 64px; padding-top: 28px; border-top: 1px solid var(--line); }
 h2 { margin: 0 0 14px; font-weight: 500; font-size: 12px; letter-spacing: .3em; text-transform: uppercase; color: var(--muted); }
-ol { margin: 0; padding: 0; list-style: none; counter-reset: s; font: 400 15.5px/1.6 var(--sans); }
+ol { margin: 0; padding: 0; list-style: none; counter-reset: s; font: 500 19.5px/1.55 var(--sans); }
 ol li { counter-increment: s; position: relative; padding: 0 0 12px 34px; }
-ol li::before { content: counter(s); position: absolute; left: 0; top: 0; font: 500 21px/1.3 var(--serif); color: var(--muted); }
+ol li::before { content: counter(s); position: absolute; left: 0; top: 0; font: 500 22px/1.3 var(--serif); color: var(--muted); }
 code { font: 13.5px/1.4 ui-monospace, Consolas, monospace; background: #f6f6f6; padding: 1px 6px; }
 pre { margin: 6px 0 4px; padding: 10px 14px; background: #f6f6f6; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Consolas, monospace; }
 .os + .os { margin-top: 40px; }
 .os h3 { margin: 0 0 12px; font-weight: 500; font-size: 26px; line-height: 1.2; }
-.note { font: 400 13.5px/1.55 var(--sans); color: var(--muted); margin: 4px 0 0; }
-.facts { font: 400 15px/1.6 var(--sans); margin: 0; padding: 0; list-style: none; }
+.note { font: 500 16.5px/1.5 var(--sans); color: var(--muted); margin: 4px 0 0; }
+.facts { font: 500 19.5px/1.55 var(--sans); margin: 0; padding: 0; list-style: none; }
 .facts li { padding: 0 0 8px; }
 .facts b { font-weight: 500; }
-.guide { font: 400 15px/1.6 var(--sans); }
-footer { margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line); text-align: center; font: 400 12.5px/1.6 var(--sans); color: var(--muted); }
+b { font-weight: 500; background: #f2f2f2; padding: 0 .22em; }
+.guide { font: 500 18.5px/1.55 var(--sans); }
+footer { margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line); text-align: center; font: 500 15px/1.6 var(--sans); color: var(--muted); }
 @keyframes unveil { from { opacity: 0; filter: blur(14px); transform: translateY(.06em) scale(1.04); } 60% { opacity: 1; } to { opacity: 1; filter: blur(0); transform: none; } }
 @keyframes draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .sketch, h1 span, .rule { animation: none; } }
@@ -125,7 +124,7 @@ cd lighthouse
 
   <footer>
     <a href="https://github.com/rtreharne/lighthouse">Source on GitHub</a><br>
-    Typefaces: Cormorant Garamond and Inter, under the <a href="assets/OFL.txt">SIL Open Font Licence</a> (<a href="assets/OFL-Inter.txt">Inter</a>).
+    Typeface: Cormorant Garamond, under the <a href="assets/OFL.txt">SIL Open Font Licence</a>.
   </footer>
 </main>
 </body>
