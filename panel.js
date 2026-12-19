@@ -1063,6 +1063,17 @@
       const lg = await call('ext_log');
       if (lg && lg.entries && lg.entries.length) {
         parts.push(section('Applied (' + lg.entries.length + ')'));
+        const undoable = lg.entries.filter(e => e.added && ['applied', 'mismatch', 'saved'].includes(e.status));
+        if (r.can_write && undoable.length) {
+          const uaMsg = el('p', '', [], 'hint');
+          const uaAsk = sure('This changes Canvas (' + r.host + '). It goes through ' + undoable.length + ' applied entr' + (undoable.length === 1 ? 'y' : 'ies') + ', newest first, taking out the students each one added (and removing the overrides it created). Each is read back against the state recorded before it. It stops at the first one that does not match.', 'Yes, undo all', async () => {
+            uaAsk.hide(); uaMsg.textContent = 'Undoing\u2026 keep this tab open.';
+            const s = await call('ext_undo_all', {confirm: 'undo all'});
+            if (!s || !s.ok) { uaMsg.textContent = (s && s.message) || 'Could not start.'; return; }
+            watchJob(uaMsg);
+          }, 'undo all');
+          parts.push(el('p', '', [btn('Undo all\u2026 (' + undoable.length + ')', () => uaAsk.show(), 'btn small'), btn('Stop', () => call('stop'), 'lnk')], 'row'), uaMsg, uaAsk.box);
+        }
         lg.entries.forEach(e => {
           const um = el('p', '', [], 'hint');
           const uask = sure('This changes Canvas (' + r.host + '). It takes the ' + e.added + ' student(s) this apply added out of the override again and reads back that it matches the state before.', 'Yes, undo', async () => {
@@ -1084,7 +1095,7 @@
         await new Promise(res => setTimeout(res, 1500));
         const s = await call('ext_log');
         if (s && !s.running && s.result) { msgEl.textContent = s.result.message; loadExt(); return; }
-        if (s && s.running && s.progress) msgEl.textContent = 'Applying ' + s.progress + '\u2026 keep this tab open.';
+        if (s && s.running && s.progress) msgEl.textContent = 'Working ' + s.progress + '\u2026 keep this tab open.';
       }
       msgEl.textContent = 'Still running; check the Sync log.';
     }

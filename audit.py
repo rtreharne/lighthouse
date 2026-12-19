@@ -1922,10 +1922,10 @@ def undo_created(rd, entries, entry, res, done):
 
 def undo_extension(rd, entry_id):
     """Take the students an apply added out of the override again and read back that it matches the recorded prior state."""
-    res = {"ok": False, "kind": "undo", "added": 0, "skipped": 0, "message": ""}
+    res = {"ok": False, "kind": "undo", "added": 0, "skipped": 0, "message": "", "halt": False}
 
     def done(msg, ok=False):
-        res.update(ok=ok, message=msg)
+        res.update(ok=ok, message=msg, halt=msg.startswith(("stopped by an error", "the page does not match", "could not pick out", "could not tell")))
         log("Extensions: " + msg)
         return res
     if not writes_allowed(rd.host):
@@ -2009,6 +2009,42 @@ def apply_all(rd):
     return out
 
 
+UNDOABLE = ("applied", "mismatch", "saved")
+
+
+def undo_all(rd):
+    """Undo every entry of the Applied list that can be undone, newest first (so two applies on one assignment come off in the right
+    order), each exactly as a single Undo. Stops at the first one that does not read back as the recorded state, or on Stop;
+    entries that were changed by hand since are reported and skipped."""
+    todo = [e for e in reversed(load_ext_log()) if e.get("status") in UNDOABLE and e.get("added")]
+    out = {"ok": True, "kind": "all", "added": 0, "skipped": 0, "message": "", "assignments": len(todo), "done": 0, "refused": 0}
+    if not writes_allowed(rd.host):
+        out.update(ok=False, message=f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
+        return out
+    log(f"Extensions: undoing {len(todo)} entries, newest first.")
+    stopped = ""
+    for i, e in enumerate(todo, 1):
+        if STOP.is_set():
+            stopped = f"stopped after {out['done']} of {len(todo)}"
+            break
+        with LOCK:
+            EXT_JOB["progress"] = f"{i} of {len(todo)}"
+        res = undo_extension(rd, e["id"])
+        out["added"] += res["added"]
+        if res["ok"]:
+            out["done"] += 1
+        elif res["halt"]:
+            stopped = f"stopped at entry {i} of {len(todo)}: {res['message']}"
+            break
+        else:
+            out["refused"] += 1
+    out["ok"] = not stopped
+    out["message"] = (f"undone {out['done']} of {len(todo)} entries, {out['added']} student(s) taken off" + (f", {out['refused']} left alone" if out["refused"] else "")
+                      + ("; " + stopped if stopped else "") + ".")
+    log("Extensions: " + out["message"])
+    return out
+
+
 def run_ext_job(rd):
     job = EXT_JOB["job"] or {}
     try:
@@ -2016,6 +2052,8 @@ def run_ext_job(rd):
             res = apply_extension(rd, job["assignment"])
         elif job.get("kind") == "all":
             res = apply_all(rd)
+        elif job.get("kind") == "undo_all":
+            res = undo_all(rd)
         else:
             res = undo_extension(rd, job.get("entry"))
     finally:
@@ -2290,13 +2328,13 @@ def install_panel(ctx, base):
             return extension_plan(arg)
         if op == "ext_log":
             return {"entries": ext_log_payload(), "running": EXT_JOB["running"], "result": EXT_JOB["result"], "progress": EXT_JOB["progress"]}
-        if op == "ext_apply_all":
-            if not isinstance(arg, dict) or arg.get("confirm") != "apply all":
+        if op in ("ext_apply_all", "ext_undo_all"):
+            if not isinstance(arg, dict) or arg.get("confirm") != ("apply all" if op == "ext_apply_all" else "undo all"):
                 return {"ok": False, "message": "Not confirmed."}
             with LOCK:
                 free = not EXT_JOB["running"] and not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
                 if free:
-                    EXT_JOB.update(running=True, result=None, progress="", job={"kind": "all"})
+                    EXT_JOB.update(running=True, result=None, progress="", job={"kind": "all" if op == "ext_apply_all" else "undo_all"})
             if not free:
                 return {"ok": False, "message": "Busy: wait for the current task or press Stop."}
             CMDS.put(("ext_job", source["page"]))
