@@ -4,8 +4,10 @@
   if (window !== window.top || location.host !== HOST) return;
   const FONT_B64 = "__FONT__";
   const SKETCH_B64 = "__SKETCH__";
+  const INTER_B64 = {400: "__INTER400__", 500: "__INTER500__"};     // Inter for the dense parts: lists, rows, the log
   const W_OPEN = 360, W_SHUT = 32;
   const SERIF = '"Cormorant Garamond", Garamond, "EB Garamond", Georgia, serif';
+  const SANS = 'Inter, "Segoe UI", system-ui, -apple-system, sans-serif';
 
   const CSS = `
     :host { all: initial; }
@@ -40,7 +42,7 @@
     .check { display: flex; gap: 12px; align-items: flex-start; padding: 7px 0; cursor: pointer; }
     .check input { margin: 5px 0 0; accent-color: #1a1a1a; width: 15px; height: 15px; flex: none; cursor: pointer; }
     .cname { display: block; font-size: 17px; color: #1a1a1a; }
-    .chint { display: block; font-size: 14px; color: #8a8a8a; }
+    .chint { display: block; font: 400 12.5px/1.4 ${SANS}; color: #8a8a8a; margin-top: 1px; }
     .check.dim .cname, .check.dim .chint { color: #bdbdbd; }
     .btn:disabled { opacity: .45; cursor: default; }
     .btn { font: inherit; font-size: 12px; letter-spacing: .25em; text-transform: uppercase; color: #fff;
@@ -53,7 +55,6 @@
     .lnk:disabled { text-decoration: none; }
     pre { margin: 0; flex: 1; min-height: 0; overflow: auto; border-left: 2px solid #1a1a1a; padding: 4px 0 4px 12px;
           white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #1a1a1a; }
-    .foot { padding: 12px 16px; border-top: 1px solid #e6e6e6; font-size: 14px; color: #8a8a8a; }
     .nav { display: flex; gap: 15px; padding: 10px 16px 0; }
     .nav button { font: inherit; font-size: 15px; color: #8a8a8a; background: none; border: 0; border-radius: 0;
                   border-bottom: 1px solid transparent; padding: 0 0 4px; cursor: pointer; }
@@ -63,13 +64,13 @@
     .search { font: inherit; font-size: 22px; color: #1a1a1a; background: #fff; border: 0; border-radius: 0;
               border-bottom: 1px solid #1a1a1a; padding: 4px 0 6px; width: 100%; outline: none; }
     .search::placeholder { color: #8a8a8a; }
-    .meta { color: #8a8a8a; font-size: 14px; margin: 8px 0; }
-    .meta .lnk { font-size: 14px; margin: 0 0 0 10px; }
+    .meta { color: #8a8a8a; font: 400 12.5px/1.5 ${SANS}; font-variant-numeric: tabular-nums; margin: 8px 0; }
+    .meta .lnk { font-size: 12.5px; margin: 0 0 0 10px; }
     .list { list-style: none; margin: 0 -18px; padding: 0; flex: 1; min-height: 0; overflow-y: auto; }
     .item { padding: 6px 18px 6px 16px; border-left: 2px solid transparent; cursor: pointer; }
     .item.on { border-left-color: #1a1a1a; background: #f6f6f6; }
-    .item .nm { font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
-    .item .sb { font-size: 13.5px; color: #8a8a8a; }
+    .item .nm { font: 500 14px/1.35 ${SANS}; letter-spacing: -.005em; overflow-wrap: anywhere; }
+    .item .sb { font: 400 12px/1.4 ${SANS}; color: #8a8a8a; font-variant-numeric: tabular-nums; margin-top: 1px; }
     .none { color: #8a8a8a; font-size: 15px; margin: 0; padding: 6px 0; }
     .none:empty { display: none; }
     .alab { margin: 12px 0 4px; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; }
@@ -83,7 +84,7 @@
     .ptop { display: flex; justify-content: space-between; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: #1a1a1a; }
     .track { height: 2px; background: #e6e6e6; margin: 8px 0 6px; }
     .fill { height: 2px; width: 0; background: #1a1a1a; transition: width .6s ease; }
-    .prog .sb { margin: 0; }
+    .prog .sb { margin: 0; font: 400 12px/1.4 ${SANS}; font-variant-numeric: tabular-nums; }
     .tools { display: flex; align-items: baseline; gap: 16px; }
     .fullb { font-size: 17px; line-height: 1; cursor: pointer; }
     .fullb:hover { color: #1a1a1a; }
@@ -105,11 +106,11 @@
     .limited { margin: 4px 0 10px; }
     .detail { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 4px 18px 12px; }
     .sname { font-size: 24px; line-height: 1.2; margin: 8px 0 2px; }
-    .sb2 { margin: 0 0 6px; font-size: 14.5px; color: #8a8a8a; }
-    .cline { font-size: 16px; line-height: 1.3; margin: 4px 0 0; overflow-wrap: anywhere; }
+    .sb2 { margin: 0 0 6px; font: 400 12.5px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #8a8a8a; }
+    .cline { font: 400 14px/1.4 ${SANS}; margin: 6px 0 0; overflow-wrap: anywhere; }
     .cline a { color: #1a1a1a; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
     .cline a:hover { text-decoration-color: #1a1a1a; }
-    .detail .sb { font-size: 13.5px; color: #8a8a8a; margin: 0 0 6px; overflow-wrap: anywhere; }
+    .detail .sb { font: 400 12px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #8a8a8a; margin: 0 0 6px; overflow-wrap: anywhere; }
     .hint { margin: 0 0 6px; font-size: 14px; color: #8a8a8a; }
     .flabel { display: block; font-size: 11.5px; letter-spacing: .25em; text-transform: uppercase; color: #8a8a8a; margin: 8px 0 0; }
     .limitbox { display: block; font: 15px/1.4 ui-monospace, Consolas, monospace; color: #1a1a1a; width: 100%; margin-top: 3px;
@@ -128,6 +129,11 @@
   // Font and sketch arrive as data, not URLs, so Canvas's content security policy has nothing to refuse.
   if (FONT_B64) {
     const f = new FontFace('Cormorant Garamond', bytes(FONT_B64).buffer, {weight: '500'});
+    f.load().then(() => document.fonts.add(f)).catch(() => {});
+  }
+  for (const w of [400, 500]) {
+    if (!INTER_B64[w]) continue;
+    const f = new FontFace('Inter', bytes(INTER_B64[w]).buffer, {weight: String(w)});
     f.load().then(() => document.fonts.add(f)).catch(() => {});
   }
 
@@ -180,7 +186,7 @@
     });
     const landing = el('div', '', [
       sketch, word, el('div', '', [], 'rule'),
-      el('p', 'Individual extensions across your Canvas courses.', [], 'lede'),
+      el('p', 'Every assignment, submission and extension, in one view.', [], 'lede'),
       btn('Begin', () => { setView('find'); focusSearch(); }, 'btn'),
     ], 'landing');
 
@@ -616,8 +622,7 @@
     };
     const nav = el('div', '', [navFind, navStudents, navAssign, navAdmin, navWork], 'nav');
 
-    const foot = el('div', 'Read-only. Nothing leaves this machine.', [], 'foot');
-    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, work, foot], 'box');
+    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, work], 'box');
     root.appendChild(box);
 
     let full = sessionStorage.getItem('audit_full') === '1';
@@ -646,7 +651,6 @@
       navStudents.classList.toggle('on', v === 'students');
       navAssign.classList.toggle('on', v === 'assignments');
       navWork.classList.toggle('on', v === 'work');
-      foot.hidden = !open;
       arrow.textContent = open ? '\u00bb' : '\u00ab';
       bar.title = open ? 'Fold the panel' : 'Open Lighthouse';
       // push the page left so the sidebar never covers Canvas content

@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, urlparse
@@ -908,7 +908,7 @@ def find_assignments(query="", limit=ASSIGN_HITS, now=None):
     """Assignments with deadlines in the courses inside the limit whose title or course name has every word of the query:
     coming deadlines first (soonest first), then past ones (latest first), then those with several dates and none of their own."""
     words = query.lower().split()
-    now = now or datetime.utcnow().strftime("%Y-%m-%dT%H:%M")
+    now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
     courses = {c["id"]: c["name"] for c in courses_payload()["list"]}
     with LOCK:
         stored = {cid: v["assignments"] for cid, v in ASSIGN["courses"].items() if cid in courses}
@@ -1110,12 +1110,14 @@ def trusted_frame(frame_url, is_top, host):
     return bool(is_top) and urlparse(frame_url or "").netloc == host
 
 
-def render_panel(host, font=b"", sketch=b"", source=None, token=None):
-    """The panel script for one Canvas host, with the font and sketch inlined as data."""
+def render_panel(host, font=b"", sketch=b"", source=None, token=None, inter=(b"", b"")):
+    """The panel script for one Canvas host, with the fonts (Cormorant for display, Inter 400 and 500 for lists) and sketch inlined as data."""
     js = PANEL_FILE.read_text(encoding="utf-8") if source is None else source
     return (js.replace("__HOST__", json.dumps(host))
             .replace("__TOKEN__", json.dumps(TOKEN if token is None else token))
             .replace("__FONT__", base64.b64encode(font).decode())
+            .replace("__INTER400__", base64.b64encode(inter[0]).decode())
+            .replace("__INTER500__", base64.b64encode(inter[1]).decode())
             .replace("__SKETCH__", base64.b64encode(sketch).decode()))
 
 
@@ -1126,7 +1128,8 @@ def read_asset(name):
 
 def swap_panel(ctx, host):
     """Register the current panel for future page loads and swap it into open Canvas tabs."""
-    js = render_panel(host, read_asset("cormorant-garamond-latin.woff2"), read_asset("lighthouse.webp"))
+    js = render_panel(host, read_asset("cormorant-garamond-latin.woff2"), read_asset("lighthouse.webp"),
+                      inter=(read_asset("inter-latin-400-normal.woff2"), read_asset("inter-latin-500-normal.woff2")))
     ctx.add_init_script(js)
     live = js.strip().rstrip(";")
     for pg in ctx.pages:

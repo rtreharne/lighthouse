@@ -4,6 +4,8 @@ A standalone tool for teachers to audit (and later apply) individual assignment 
 
 One exception, requested by the owner on 2026-12-18: this tool takes the LTI app's *look*. `assets/` holds copies of its Cormorant Garamond font (SIL OFL, licence in `assets/OFL.txt`) and its lighthouse sketch (resized), and the panel follows its palette (ink `#1a1a1a`, muted `#8a8a8a`, line `#e6e6e6`, paper white), letterspaced wordmark and hairline rule. Assets only: still no code, architecture or data shared.
 
+Owner's request, 2026-12-19: Inter (Latin 400 and 500 woff2 from `@fontsource/inter`, SIL OFL, licence in `assets/OFL-Inter.txt`) is the partner font for the dense parts (list rows, details, meta and progress lines); Cormorant stays for the wordmark, titles, tabs and search. Inlined as base64 like Cormorant (`__INTER400__`, `__INTER500__`).
+
 ## Ground rules
 
 - **Read-only for now.** No writes to Canvas until the owner says so, and then only with dry-run, explicit confirmation, and a record of prior state.
