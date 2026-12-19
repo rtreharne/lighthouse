@@ -1026,9 +1026,18 @@
             if (a.manual !== null && a.manual !== undefined) acts.append(btn('Back to automatic', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: null}); loadExt(); }, 'lnk'));
           }
           if (a.add_n) acts.append(btn('Who', () => { who.hidden = !who.hidden; }, 'lnk'));
+          const applyMsg = el('p', '', [], 'hint');
+          const ask = sure('This changes Canvas (' + r.host + '). It adds ' + a.add_n + ' student(s) to the extensions override of this assignment, through its edit form: the close date moves later by that override\u2019s days, the due date is not touched. What it saves is read back and recorded so it can be undone.', 'Yes, apply', async () => {
+            ask.hide(); applyMsg.textContent = 'Applying\u2026 this takes about a minute. Keep this tab open.';
+            const s = await call('ext_apply', {assignment_id: a.id, confirm: 'apply'});
+            if (!s || !s.ok) { applyMsg.textContent = (s && s.message) || 'Could not start.'; return; }
+            watchJob(applyMsg);
+          }, 'apply');
+          if (a.add_n && r.can_write && !a.new_override && a.state.startsWith('included')) acts.append(btn('Apply\u2026', () => ask.show(), 'lnk'));
+          else if (a.add_n && !r.can_write) acts.append(el('span', 'Writing is off for ' + r.host, [], 'sb'));
           const row = el('div', '', [el('div', '', [assignLink(a)], 'nm'),
             el('div', '', [courseLink(a), document.createTextNode(' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' already named' : '')))], 'sb'),
-            acts, who], 'xr');
+            acts, who, applyMsg, ask.box], 'xr');
           parts.push(row);
         });
       });
@@ -1037,7 +1046,32 @@
         r.students.forEach(s => parts.push(el('div', '', [el('div', (s.name || 'Student ' + s.id) + (s.number ? '  ' + s.number : ''), [], 'nm'),
           el('div', s.days + ' days \u00b7 on ' + s.seen_on + ' extension' + (s.seen_on === 1 ? '' : 's') + (s.enrolled_in ? ' \u00b7 enrolled in ' + s.enrolled_in : ' \u00b7 not in these courses') + (s.to_add ? ' \u00b7 ' + s.to_add + ' to add' : ''), [], 'sb')], 'xr')));
       }
+      const lg = await call('ext_log');
+      if (lg && lg.entries && lg.entries.length) {
+        parts.push(section('Applied (' + lg.entries.length + ')'));
+        lg.entries.forEach(e => {
+          const um = el('p', '', [], 'hint');
+          const uask = sure('This changes Canvas (' + r.host + '). It takes the ' + e.added + ' student(s) this apply added out of the override again and reads back that it matches the state before.', 'Yes, undo', async () => {
+            uask.hide(); um.textContent = 'Undoing\u2026 this takes about a minute.';
+            const s = await call('ext_undo', {entry: e.id, confirm: 'undo'});
+            if (!s || !s.ok) { um.textContent = (s && s.message) || 'Could not start.'; return; }
+            watchJob(um);
+          }, 'undo');
+          const acts = el('div', '', [], 'acts');
+          if (r.can_write && e.added && ['applied', 'mismatch', 'saved'].includes(e.status)) acts.append(btn('Undo\u2026', () => uask.show(), 'lnk'));
+          parts.push(el('div', '', [el('div', e.title || ('Assignment ' + e.assignment), [], 'nm'),
+            el('div', new Date(e.when * 1000).toLocaleString('en-GB') + ' \u00b7 ' + e.added + ' added \u00b7 ' + e.status, [], 'sb'), acts, um, uask.box], 'xr'));
+        });
+      }
       eBody.replaceChildren(...parts);
+    }
+    async function watchJob(msgEl) {                              // poll until the apply or undo has finished, then show its result
+      for (let i = 0; i < 400; i++) {
+        await new Promise(res => setTimeout(res, 1500));
+        const s = await call('ext_log');
+        if (s && !s.running && s.result) { msgEl.textContent = s.result.message; loadExt(); return; }
+      }
+      msgEl.textContent = 'Still running; check the Sync log.';
     }
     const navExt = btn('Extensions', () => { setView('extensions'); loadExt(); }, '');
     const navWork = btn('Sync', () => setView('work'), '');

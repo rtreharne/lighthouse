@@ -484,6 +484,38 @@ class Tests(unittest.TestCase):
         # a close date that moves later and a due date that moves too is counted so the owner can see it
         self.assertEqual(audit.extension_plan_from([row("10", "1", due=2)], courses, enrolled, {}, 7, "2026-12-19T12:00")["moved_due"], 1)
 
+    def test_extension_writer_guards(self):
+        self.assertTrue(audit.writes_allowed("liverpool.beta.instructure.com"))
+        self.assertFalse(audit.writes_allowed("canvas.liverpool.ac.uk"))
+        self.assertFalse(audit.writes_allowed(""))
+        def env(overrides, lock="2027-01-18T11:00:00+00:00"):
+            return {"ASSIGNMENT": {"due_at": "2027-01-11T11:00:00+00:00", "lock_at": lock, "unlock_at": None}, "ASSIGNMENT_OVERRIDES": overrides}
+        ext = {"id": 1, "student_ids": [3, 1, 2], "due_at": "2027-01-11T11:00:00+00:00", "lock_at": "2027-01-25T11:00:00+00:00", "unlock_at": None}
+        other = {"id": 2, "student_ids": [9], "due_at": "2027-01-11T11:00:00+00:00", "lock_at": "2027-01-18T11:00:00+00:00", "unlock_at": None}
+        e = env([other, ext])
+        self.assertEqual(audit.pick_extension_override(e), 1)                       # the one that closes later
+        self.assertIsNone(audit.pick_extension_override(env([other])))              # none
+        self.assertIsNone(audit.pick_extension_override(env([ext, dict(ext, id=5)])))   # two: refuse
+        self.assertIsNone(audit.pick_extension_override(env([dict(ext, unassign_item=True)])))
+        self.assertIsNone(audit.pick_extension_override(env([ext], lock=None)))     # no base close date
+        prior = audit.override_state(e)
+        self.assertEqual(prior[0][1]["student_ids"], ["1", "2", "3"])
+        def after(ids, **kw):
+            return audit.override_state(env([other, dict(ext, student_ids=ids, **kw)]))
+        self.assertEqual(audit.check_after(prior, after([1, 2, 3, 4]), 1, ["4"]), [])
+        self.assertTrue(audit.check_after(prior, after([1, 2, 3, 4, 5]), 1, ["4"]))            # an extra student
+        self.assertTrue(audit.check_after(prior, after([1, 2, 3]), 1, ["4"]))                  # the student is missing
+        self.assertTrue(audit.check_after(prior, after([1, 2, 3, 4], lock_at="2027-02-01T11:00:00+00:00"), 1, ["4"]))   # the close date moved
+        self.assertTrue(audit.check_after(prior, audit.override_state(env([ext])), 1, []))     # an override vanished
+        # inactive or pending people are not assignable, so the preview never plans them
+        rows = [{"student_canvas_id": "1", "assignment_id": "10", "course_id": "1", "lock_days": "7", "due_days": "0", "base_due": ""}]
+        courses = {"1": {"name": "C", "assignments": [{"id": "10", "title": "T", "due": "2999-01-01T10:00:00Z", "multi": False}]}}
+        enrolled = {"1": [{"id": "1", "name": "A", "number": "1"}, {"id": "2", "name": "B", "number": "2", "status": "Inactive"}]}
+        rows.append(dict(rows[0], student_canvas_id="2", assignment_id="99"))
+        p = audit.extension_plan_from(rows, courses, enrolled, {}, 7, "2026-12-19T12:00")
+        self.assertEqual(p["additions"], 0)
+        self.assertEqual(audit.student_rows([{"id": "5", "role": "Student", "name": "N", "status": "Inactive"}])[0]["status"], "Inactive")
+
     def test_default_days_and_exempt_choices(self):
         import tempfile
         old = (audit.DATA, audit.SETTINGS_FILE, audit.EXT_FILE)

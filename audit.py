@@ -597,8 +597,9 @@ RE_NINE = re.compile(r"(?<!\d)\d{9}(?!\d)")
 JS_PEOPLE_ROWS = """() => [...document.querySelectorAll('#content tbody tr')].map(tr => {
   const c = [...tr.children].map(td => td.innerText.replace(/\\s+/g, ' ').trim());
   const a = [...tr.querySelectorAll('a')].find(x => /\\/users\\/\\d+$/.test(x.getAttribute('href') || ''));
-  return {id: a ? a.getAttribute('href').split('/').pop() : '', name: c[1] || '', login: c[2] || '',
-          sis: c[3] || '', section: c[4] || '', role: c[5] || ''};
+  const st = tr.querySelector('.ic-status-label');      // "inactive", "pending invitation" and the like: not an active student
+  return {id: a ? a.getAttribute('href').split('/').pop() : '', name: a ? a.innerText.replace(/\\s+/g, ' ').trim() : (c[1] || ''),
+          login: c[2] || '', sis: c[3] || '', section: c[4] || '', role: c[5] || '', status: st ? st.innerText.replace(/\\s+/g, ' ').trim().slice(0, 40) : ''};
 })"""
 
 
@@ -613,7 +614,7 @@ def student_rows(rows):
         m = RE_NINE.search(r.get("sis") or "") or RE_NINE.search(r.get("login") or "")
         out.append({"id": r["id"], "name": " ".join((r.get("name") or "").split()),
                     "sis": r.get("sis") or "", "number": m.group(0) if m else "",
-                    "section": r.get("section") or ""})
+                    "section": r.get("section") or "", "status": r.get("status") or ""})
     return out
 
 
@@ -1535,7 +1536,7 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
             people.setdefault(str(p["id"]), p)
     out_rows, pending = [], {}
     for cid, c in courses.items():
-        here = {str(p["id"]) for p in enrolled.get(cid, [])} & set(entitled)
+        here = {str(p["id"]) for p in enrolled.get(cid, []) if not p.get("status")} & set(entitled)     # not inactive or pending
         for a in c["assignments"]:
             aid, due = str(a["id"]), a.get("due") or base_due.get(str(a["id"]), "")
             past = bool(due) and due[:16] < now
@@ -1555,7 +1556,7 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
             out_rows.append({"course_id": cid, "course": c["name"].split(" - ")[0], "id": aid, "title": a["title"], "due": due, "multi": bool(a.get("multi")),
                              "state": state, "manual": manual, "named": len(have), "entitled_here": len(here), "new_override": state.startswith("included") and not have,
                              "add": [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", "")} for sid in add[:60]],
-                             "add_n": len(add)})
+                             "add_n": len(add), "add_all": [{"id": sid, "number": people.get(sid, {}).get("number", "")} for sid in add]})
     order = {"included": 0, "included (you)": 0, "exempt": 1, "exempt (you)": 1, "past": 2}
     out_rows.sort(key=lambda r: (order[r["state"]], -r["add_n"], r["course"], r["title"]))
     students = [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", ""), "days": e["days"],
@@ -1583,7 +1584,244 @@ def extension_plan(arg=None):
     plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now)
     plan["read"] = {"extensions": RESULTS.stat().st_mtime if RESULTS.exists() else 0, "assignments": a_up, "students": s_up}
     plan["courses"] = len(asg)
+    plan["host"] = SITE["host"]
+    plan["can_write"] = writes_allowed(SITE["host"])
     return plan
+
+
+# ---- extensions: the writer (the only code that changes Canvas; see CLAUDE.md for its rules) ----------------
+WRITE_HOSTS = ("liverpool.beta.instructure.com",)      # sites the writer may change; the live site is not on the list until the owner says so
+EXT_LOG = DATA / "extension_log.json"                  # ids, dates and counts only, never names or reasons
+SITE = {"host": ""}                                      # the Canvas host in use, set at start-up
+EXT_JOB = {"job": None, "result": None, "running": False}
+CARD_SEL = "[data-testid='item-assign-to-card']"
+TAG_SEL = "[data-testid='assignee_selector_selected_option']"
+DATE_KEYS = ("due_at", "lock_at", "unlock_at")
+
+
+def writes_allowed(host):
+    return host in WRITE_HOSTS
+
+
+def override_state(env):
+    """(overrides, assignment dates) as the edit page's ENV holds them: what is recorded before a write and compared after."""
+    ov = [{"id": o.get("id"), "student_ids": sorted(str(i) for i in (o.get("student_ids") or [])), "unassign": bool(o.get("unassign_item")),
+           **{k: o.get(k) for k in DATE_KEYS}} for o in env.get("ASSIGNMENT_OVERRIDES") or []]
+    a = env.get("ASSIGNMENT") or {}
+    return ov, {k: a.get(k) for k in DATE_KEYS}
+
+
+def _later(base, over):
+    days, later = shift(base, over)
+    return later and days is not None          # a base close date must exist: the extension is measured from it
+
+
+def pick_extension_override(env):
+    """Index of the one individual-student override that closes later than the assignment does (the extensions override),
+    or None when there is none or more than one (then nothing is written: the owner decides)."""
+    a = env.get("ASSIGNMENT") or {}
+    hits = [i for i, o in enumerate(env.get("ASSIGNMENT_OVERRIDES") or [])
+            if o.get("student_ids") and not o.get("unassign_item") and _later(a.get("lock_at"), o.get("lock_at"))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def check_after(prior, after, idx, added):
+    """What is wrong after a save, as a list: the target override must be the prior one plus exactly `added`, every date
+    unchanged, every other override identical, the same number of overrides. Empty list = as intended."""
+    (p_ov, p_a), (a_ov, a_a) = prior, after
+    bad = []
+    if len(p_ov) != len(a_ov):
+        return ["the number of overrides changed"]
+    if p_a != a_a:
+        bad.append("the assignment's own dates changed")
+    for i, (p, a) in enumerate(zip(p_ov, a_ov)):
+        want = sorted(set(p["student_ids"]) | set(added)) if i == idx else p["student_ids"]
+        if a["student_ids"] != want:
+            bad.append("the students on override %d are not as intended" % i)
+        if {k: p[k] for k in DATE_KEYS} != {k: a[k] for k in DATE_KEYS} or p["unassign"] != a["unassign"] or p["id"] != a["id"]:
+            bad.append("override %d changed its dates" % i)
+    return bad
+
+
+def load_ext_log():
+    try:
+        d = json.loads(EXT_LOG.read_text(encoding="utf-8")).get("entries") or []
+        return d if isinstance(d, list) else []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def save_ext_log(entries):
+    write_json(EXT_LOG, {"entries": entries[-200:]})
+
+
+def ext_log_payload():
+    return [{"id": e["id"], "when": e["when"], "title": e.get("title", ""), "course": e.get("course_id"), "assignment": e.get("assignment_id"),
+             "added": len(e.get("added") or []), "status": e.get("status", "")} for e in reversed(load_ext_log())][:30]
+
+
+def edit_form(tab, base, cid, aid):
+    tab.goto(f"{base}/courses/{cid}/assignments/{aid}/edit", wait_until="domcontentloaded")
+    tab.wait_for_selector(CARD_SEL, timeout=60000)
+    tab.wait_for_timeout(3000)
+    return extract_env(tab.content()) or {}
+
+
+def save_form(tab):
+    tab.locator("button[type=submit]", has_text="Save").first.click()
+    tab.wait_for_url(lambda u: "/edit" not in u, timeout=60000)
+    tab.wait_for_timeout(2000)
+
+
+def target_card(tab, env, idx):
+    """The card of the override at idx: the one whose number of tags is that override's number of students (refuse if unsure)."""
+    n = len(env["ASSIGNMENT_OVERRIDES"][idx].get("student_ids") or [])
+    cards = [c for c in tab.locator(CARD_SEL).all() if c.locator(TAG_SEL).count() == n and c.locator("input[data-testid='assignee_selector']").count()]
+    return cards[0] if len(cards) == 1 else None
+
+
+def apply_extension(rd, aid):
+    """Add the students the preview names to the extensions override of one assignment, through the edit form (the Assign To box and Save).
+    Read back afterwards; anything not as intended is reported and the entry is kept so it can be undone."""
+    res = {"ok": False, "kind": "apply", "assignment": aid, "added": 0, "skipped": 0, "message": ""}
+
+    def done(msg, ok=False):
+        res.update(ok=ok, message=msg)
+        log("Extensions: " + msg)
+        return res
+    if not writes_allowed(rd.host):
+        return done(f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
+    plan = extension_plan()
+    row = next((r for r in plan["assignments"] if r["id"] == aid), None)
+    if not row or not row["state"].startswith("included") or not row["add_n"]:
+        return done("the preview no longer shows anything to add to that assignment.")
+    if row["new_override"]:
+        return done("this assignment has no extensions override yet; creating one is not built.")
+    todo = [t for t in row["add_all"] if t["number"]]
+    res["skipped"] = row["add_n"] - len(todo)
+    tab = rd.page.context.new_page()
+    try:
+        env = edit_form(tab, rd.base, row["course_id"], aid)
+        idx = pick_extension_override(env)
+        if idx is None:
+            return done("could not tell which override holds the extensions (none, or several).")
+        prior = override_state(env)
+        known = set(prior[0][idx]["student_ids"])
+        todo = [t for t in todo if str(t["id"]) not in known]
+        card = target_card(tab, env, idx)
+        if card is None:
+            return done("could not tell which card on the form is the extensions override.")
+        entry = {"id": str(int(time.time() * 1000)), "when": time.time(), "title": row["title"], "course_id": row["course_id"], "assignment_id": aid,
+                 "override_index": idx, "prior": prior[0], "prior_dates": prior[1], "added": [], "status": "planned"}
+        entries = load_ext_log() + [entry]
+        save_ext_log(entries)                                   # the prior state is on disk before anything is changed
+        inp = card.locator("input[data-testid='assignee_selector']")
+        for t in todo:
+            if STOP.is_set():
+                return done("stopped before saving; nothing was changed.")
+            n0 = card.locator(TAG_SEL).count()
+            inp.click()
+            inp.press_sequentially(t["number"], delay=60)
+            tab.wait_for_timeout(2500)
+            opt = next((o for o in tab.locator("[role='option']").all() if t["number"] in o.inner_text()), None)
+            if opt is None:
+                res["skipped"] += 1
+                inp.fill("")
+                continue
+            opt.click()
+            tab.wait_for_timeout(700)
+            if card.locator(TAG_SEL).count() == n0 + 1:
+                entry["added"].append(str(t["id"]))
+            else:
+                res["skipped"] += 1
+        if not entry["added"]:
+            entry["status"] = "nothing added"
+            save_ext_log(entries)
+            return done(f"none of the {len(todo)} students could be found in the form; nothing was changed.")
+        save_form(tab)
+        entry["status"] = "saved"
+        save_ext_log(entries)
+        tab.close()
+        tab = rd.page.context.new_page()
+        env2 = edit_form(tab, rd.base, row["course_id"], aid)
+        bad = check_after(prior, override_state(env2), idx, entry["added"])
+        entry["after"] = override_state(env2)[0]
+        entry["status"] = "mismatch" if bad else "applied"
+        save_ext_log(entries)
+        res.update(added=len(entry["added"]), entry=entry["id"])
+        if bad:
+            return done("saved, but the page read back differently (" + "; ".join(bad) + "). Check it and undo if needed.")
+        return done(f"added {len(entry['added'])} student(s), {res['skipped']} skipped (not found in the form or no number). Read back: as intended.", True)
+    except Exception as e:
+        return done(f"stopped by an error ({type(e).__name__}); check the assignment on Canvas.")
+    finally:
+        try:
+            tab.close()
+        except Exception:
+            pass
+
+
+def undo_extension(rd, entry_id):
+    """Take the students an apply added out of the override again and read back that it matches the recorded prior state."""
+    res = {"ok": False, "kind": "undo", "added": 0, "skipped": 0, "message": ""}
+
+    def done(msg, ok=False):
+        res.update(ok=ok, message=msg)
+        log("Extensions: " + msg)
+        return res
+    if not writes_allowed(rd.host):
+        return done(f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
+    entries = load_ext_log()
+    entry = next((e for e in entries if e["id"] == str(entry_id)), None)
+    if not entry or entry.get("status") not in ("applied", "mismatch", "saved") or not entry.get("added"):
+        return done("there is nothing to undo for that entry.")
+    tab = rd.page.context.new_page()
+    try:
+        env = edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"])
+        idx = entry["override_index"]
+        now = override_state(env)
+        if idx >= len(now[0]) or not set(entry["added"]) <= set(now[0][idx]["student_ids"]):
+            return done("the students are not on that override any more; nothing to undo.")
+        names = {str(s["id"]): s.get("name", "") for s in env["ASSIGNMENT_OVERRIDES"][idx].get("students") or [] if isinstance(s, dict)}
+        card = target_card(tab, env, idx)
+        if card is None:
+            return done("could not tell which card on the form is the extensions override.")
+        for sid in entry["added"]:
+            tags = card.locator(TAG_SEL, has_text=names.get(sid) or "\x00")
+            if tags.count() != 1:
+                return done("could not pick out one of the added students on the form; nothing was changed.")
+            tags.first.locator("button").first.click()
+            tab.wait_for_timeout(500)
+        save_form(tab)
+        tab.close()
+        tab = rd.page.context.new_page()
+        env2 = edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"])
+        after = override_state(env2)
+        bad = []
+        if after[0] != entry["prior"] or after[1] != entry["prior_dates"]:
+            bad = ["the page does not match the recorded prior state"]
+        entry["status"] = "undo mismatch" if bad else "undone"
+        save_ext_log(entries)
+        res["added"] = len(entry["added"])
+        return done("; ".join(bad) if bad else f"removed {len(entry['added'])} student(s). Read back: matches the state before.", not bad)
+    except Exception as e:
+        return done(f"stopped by an error ({type(e).__name__}); check the assignment on Canvas.")
+    finally:
+        try:
+            tab.close()
+        except Exception:
+            pass
+
+
+def run_ext_job(rd):
+    job = EXT_JOB["job"] or {}
+    try:
+        res = apply_extension(rd, job["assignment"]) if job.get("kind") == "apply" else undo_extension(rd, job.get("entry"))
+    finally:
+        with LOCK:
+            EXT_JOB["running"] = False
+    with LOCK:
+        EXT_JOB["result"] = res
 
 
 def moderation_report(arg):
@@ -1849,6 +2087,21 @@ def install_panel(ctx, base):
             return submission_detail(arg)
         if op == "ext_plan":
             return extension_plan(arg)
+        if op == "ext_log":
+            return {"entries": ext_log_payload(), "running": EXT_JOB["running"], "result": EXT_JOB["result"]}
+        if op in ("ext_apply", "ext_undo"):
+            arg = arg if isinstance(arg, dict) else {}
+            key = str(arg.get("assignment_id") or "") if op == "ext_apply" else str(arg.get("entry") or "")
+            if not key.isdigit() or (op == "ext_apply" and arg.get("confirm") != "apply") or (op == "ext_undo" and arg.get("confirm") != "undo"):
+                return {"ok": False, "message": "Not confirmed."}
+            with LOCK:
+                free = not EXT_JOB["running"] and not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if free:
+                    EXT_JOB.update(running=True, result=None, job={"kind": "apply", "assignment": key} if op == "ext_apply" else {"kind": "undo", "entry": key})
+            if not free:
+                return {"ok": False, "message": "Busy: wait for the current task or press Stop."}
+            CMDS.put(("ext_job", source["page"]))
+            return {"ok": True, "started": True}
         if op == "ext_exempt":
             return set_exempt(arg)
         if op == "ext_days":
@@ -2121,6 +2374,7 @@ def main():
     ARGS_BASE.append(base)
     base = clean_canvas_url(load_settings().get("url")) or base          # an address chosen in Settings wins over the one on the command line
     host = urlparse(base).netloc
+    SITE["host"] = host
     switch_site(host, urlparse(ARGS_BASE[0]).netloc)
     from playwright.sync_api import sync_playwright
 
@@ -2191,7 +2445,7 @@ def main():
                 try:
                     {"probe": probe, "run": sweep, "courses": refresh_courses,
                      "admin": find_admin_courses, "students": read_students, "assignments": read_assignments,
-                     "sync": run_sync, "submission_one": read_one_submissions}[cmd](Reader(tab, base))
+                     "sync": run_sync, "submission_one": read_one_submissions, "ext_job": run_ext_job}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:
