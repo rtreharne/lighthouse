@@ -1011,6 +1011,20 @@
         : 'No extensions found yet. Run Sync with Extensions ticked.';
       const parts = [];
       const section = (t) => el('h3', t);
+      const todoRows = r.assignments.filter(a => a.add_n && a.state.startsWith('included'));
+      if (r.can_write && todoRows.length) {
+        const allMsg = el('p', '', [], 'hint');
+        const nNew = todoRows.filter(a => a.new_override).length, nAdd = todoRows.reduce((n, a) => n + a.add_n, 0);
+        const allAsk = sure('This changes Canvas (' + r.host + '). It goes through ' + todoRows.length + ' assignment(s) one at a time, adding ' + nAdd + ' student(s)' + (nNew ? ' and creating ' + nNew + ' new extensions override(s)' : '') + '. Each is saved through the assignment\u2019s edit form, read back and recorded so it can be undone. It stops at the first assignment that does not read back as intended. Nothing is changed for exempt or already closed assignments.', 'Yes, apply all', async () => {
+          allAsk.hide(); allMsg.textContent = 'Applying\u2026 keep this tab open.';
+          const s = await call('ext_apply_all', {confirm: 'apply all'});
+          if (!s || !s.ok) { allMsg.textContent = (s && s.message) || 'Could not start.'; return; }
+          watchJob(allMsg);
+        }, 'apply all');
+        const allB = btn('Apply all\u2026 (' + todoRows.length + ' assignment' + (todoRows.length === 1 ? '' : 's') + ', ' + nAdd + ' addition' + (nAdd === 1 ? '' : 's') + ')', () => allAsk.show(), 'btn small');
+        const stopJ = btn('Stop', () => call('stop'), 'lnk');
+        parts.push(el('p', '', [allB, stopJ], 'row'), allMsg, allAsk.box);
+      }
       const states = [['included', 'Would be extended'], ['exempt', 'Exempt (no extension)'], ['past', 'Already closed']];
       states.forEach(([key, title]) => {
         const rows = r.assignments.filter(a => a.state.split(' ')[0] === key);
@@ -1070,6 +1084,7 @@
         await new Promise(res => setTimeout(res, 1500));
         const s = await call('ext_log');
         if (s && !s.running && s.result) { msgEl.textContent = s.result.message; loadExt(); return; }
+        if (s && s.running && s.progress) msgEl.textContent = 'Applying ' + s.progress + '\u2026 keep this tab open.';
       }
       msgEl.textContent = 'Still running; check the Sync log.';
     }

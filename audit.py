@@ -1593,7 +1593,7 @@ def extension_plan(arg=None):
 WRITE_HOSTS = ("liverpool.beta.instructure.com",)      # sites the writer may change; the live site is not on the list until the owner says so
 EXT_LOG = DATA / "extension_log.json"                  # ids, dates and counts only, never names or reasons
 SITE = {"host": ""}                                      # the Canvas host in use, set at start-up
-EXT_JOB = {"job": None, "result": None, "running": False}
+EXT_JOB = {"job": None, "result": None, "running": False, "progress": ""}
 CARD_SEL = "[data-testid='item-assign-to-card']"
 TAG_SEL = "[data-testid='assignee_selector_selected_option']"
 DATE_KEYS = ("due_at", "lock_at", "unlock_at")
@@ -1704,8 +1704,12 @@ def pick_students(tab, card, todo, entry, res):
         n0 = card.locator(TAG_SEL).count()
         inp.click()
         inp.press_sequentially(t["number"], delay=60)
-        tab.wait_for_timeout(2500)
-        opt = next((o for o in tab.locator("[role='option']").all() if t["number"] in o.inner_text()), None)
+        opt = None
+        for _ in range(16):                                  # the search can take several seconds to answer
+            tab.wait_for_timeout(500)
+            opt = next((o for o in tab.locator("[role='option']").all() if t["number"] in o.inner_text()), None)
+            if opt is not None:
+                break
         if opt is None:
             res["skipped"] += 1
             inp.fill("")
@@ -1759,10 +1763,10 @@ def target_card(tab, env, idx):
 def apply_extension(rd, aid):
     """Add the students the preview names to the extensions override of one assignment, through the edit form (the Assign To box and Save).
     Read back afterwards; anything not as intended is reported and the entry is kept so it can be undone."""
-    res = {"ok": False, "kind": "apply", "assignment": aid, "added": 0, "skipped": 0, "message": ""}
+    res = {"ok": False, "kind": "apply", "assignment": aid, "added": 0, "skipped": 0, "message": "", "halt": False}
 
     def done(msg, ok=False):
-        res.update(ok=ok, message=msg)
+        res.update(ok=ok, message=msg, halt=msg.startswith(("saved, but", "stopped by an error", "stopped before", "the dates on the new card")))
         log("Extensions: " + msg)
         return res
     if not writes_allowed(rd.host):
@@ -1970,13 +1974,53 @@ def undo_extension(rd, entry_id):
             pass
 
 
+def apply_all(rd):
+    """Apply every assignment the preview marks for adding, one at a time, each exactly as a single Apply does. Stops at the first
+    mismatch, error or Stop; assignments that are simply refused (no close date, several overrides...) are reported and skipped."""
+    plan = extension_plan()
+    todo = [r for r in plan["assignments"] if r["state"].startswith("included") and r["add_n"]]
+    out = {"ok": True, "kind": "all", "added": 0, "skipped": 0, "message": "", "assignments": len(todo), "done": 0, "refused": 0}
+    if not writes_allowed(rd.host):
+        out.update(ok=False, message=f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
+        return out
+    log(f"Extensions: applying to {len(todo)} assignments, one at a time.")
+    stopped = ""
+    for i, r in enumerate(todo, 1):
+        if STOP.is_set():
+            stopped = f"stopped after {out['done']} of {len(todo)}"
+            break
+        with LOCK:
+            EXT_JOB["progress"] = f"{i} of {len(todo)}"
+        res = apply_extension(rd, r["id"])
+        out["added"] += res["added"]
+        out["skipped"] += res["skipped"]
+        if res["ok"]:
+            out["done"] += 1
+        elif res["halt"]:
+            out["ok"] = False
+            stopped = f"stopped at assignment {i} of {len(todo)}: {res['message']}"
+            break
+        else:
+            out["refused"] += 1
+    out["ok"] = out["ok"] and not stopped
+    out["message"] = (f"applied to {out['done']} of {len(todo)} assignments, {out['added']} student(s) added, {out['skipped']} skipped"
+                      + (f", {out['refused']} refused" if out["refused"] else "") + ("; " + stopped if stopped else "") + ". Each is in the Applied list.")
+    log("Extensions: " + out["message"])
+    return out
+
+
 def run_ext_job(rd):
     job = EXT_JOB["job"] or {}
     try:
-        res = apply_extension(rd, job["assignment"]) if job.get("kind") == "apply" else undo_extension(rd, job.get("entry"))
+        if job.get("kind") == "apply":
+            res = apply_extension(rd, job["assignment"])
+        elif job.get("kind") == "all":
+            res = apply_all(rd)
+        else:
+            res = undo_extension(rd, job.get("entry"))
     finally:
         with LOCK:
-            EXT_JOB["running"] = False
+            EXT_JOB.update(running=False, progress="")
     with LOCK:
         EXT_JOB["result"] = res
 
@@ -2245,7 +2289,18 @@ def install_panel(ctx, base):
         if op == "ext_plan":
             return extension_plan(arg)
         if op == "ext_log":
-            return {"entries": ext_log_payload(), "running": EXT_JOB["running"], "result": EXT_JOB["result"]}
+            return {"entries": ext_log_payload(), "running": EXT_JOB["running"], "result": EXT_JOB["result"], "progress": EXT_JOB["progress"]}
+        if op == "ext_apply_all":
+            if not isinstance(arg, dict) or arg.get("confirm") != "apply all":
+                return {"ok": False, "message": "Not confirmed."}
+            with LOCK:
+                free = not EXT_JOB["running"] and not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if free:
+                    EXT_JOB.update(running=True, result=None, progress="", job={"kind": "all"})
+            if not free:
+                return {"ok": False, "message": "Busy: wait for the current task or press Stop."}
+            CMDS.put(("ext_job", source["page"]))
+            return {"ok": True, "started": True}
         if op in ("ext_apply", "ext_undo"):
             arg = arg if isinstance(arg, dict) else {}
             key = str(arg.get("assignment_id") or "") if op == "ext_apply" else str(arg.get("entry") or "")
