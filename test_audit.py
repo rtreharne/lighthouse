@@ -285,9 +285,131 @@ class Tests(unittest.TestCase):
     def test_plan_steps(self):
         self.assertEqual(audit.plan_steps(["students", "courses", "nonsense", 5]), ["courses", "students"])   # fixed order, unknown ignored
         self.assertEqual(audit.plan_steps(["assignments", "extensions"]), ["extensions"])                   # the sweep reads them too
+        self.assertEqual(audit.plan_steps(["submissions"]), ["assignments", "submissions"])                # needs the assignment list first
+        self.assertEqual(audit.plan_steps(["extensions", "submissions"]), ["extensions", "submissions"])
         self.assertEqual(audit.plan_steps(["assignments"]), ["assignments"])
         self.assertEqual(audit.plan_steps(None), [])
         self.assertEqual(audit.plan_steps("courses"), [])
+
+    def test_graphql_is_read_only(self):
+        for name, q in audit.QUERIES.items():
+            audit.check_query(q)                                              # every query on the list is a plain query
+            self.assertNotRegex(q, r"(?i)\b(mutation|subscription)\b", name)
+        for bad in ("mutation { x }", "  mutation($a: Int) { x }", "query { a } mutation { b }", "subscription { s }", "{ a }"):
+            with self.assertRaises(ValueError):
+                audit.check_query(bad)
+
+        class Page:                                                           # a page that records what would be sent
+            url = "https://canvas.example/courses/1"
+            sent = []
+
+            def evaluate(self, js, args):
+                self.sent.append(args)
+                return {"status": 200, "url": "", "body": {"data": {"ok": True}}}
+        rd = audit.Reader(Page(), "https://canvas.example")
+        self.assertEqual(rd.graphql("assignment", {"id": "5"}), {"ok": True})
+        self.assertEqual(Page.sent[0][0], "/api/graphql")
+        self.assertEqual(Page.sent[0][1], audit.QUERIES["assignment"])         # the text is ours, never the caller's
+        with self.assertRaises(KeyError):
+            rd.graphql("mutation { deleteEverything }")                        # not on the list: refused
+        with self.assertRaises(ValueError):
+            rd.get("/api/graphql")                                             # the REST rule is unchanged
+
+    def test_submissions_parse_and_store(self):
+        node = {"_id": "11", "attempt": 1, "grade": "62", "score": 62.0, "gradedAt": "2027-01-02T10:00:00Z", "state": "graded",
+                "late": False, "missing": False, "excused": False, "gradingStatus": "graded",
+                "user": {"_id": "7", "name": "Ada Lovelace", "sisId": "ab123456789x", "loginId": "ada"},
+                "commentsConnection": {"nodes": [{"comment": "Well argued", "createdAt": "2027-01-03", "draft": False, "author": {"name": "Dr Marker"}}]},
+                "rubricAssessmentsConnection": {"nodes": [{"score": 62.0, "assessor": {"name": "Dr Marker"}, "assessmentRatings": [
+                    {"points": 8.0, "comments": "Clear", "description": "Good", "criterion": {"_id": "c1", "description": "Argument", "points": 10.0}}]}]}}
+        x = audit.parse_submission(node)
+        self.assertEqual((x["name"], x["number"], x["grade"], x["assessors"]), ("Ada Lovelace", "123456789", "62", ["Dr Marker"]))
+        self.assertEqual((x["comments"][0]["author"], x["marks"][0]["criterion"], x["marks"][0]["points"]), ("Dr Marker", "Argument", 8.0))
+        self.assertEqual(audit.parse_submission({"_id": "1"})["marks"], [])                     # a bare submission does not break it
+        self.assertEqual(audit.submissions_summary([x]), {"n": 1, "graded": 1, "with_rubric": 1, "comments": 1, "graders": 1})
+        import tempfile
+        old = (audit.SUBS_DIR, audit.SUBS_INDEX, dict(audit.SUBS))
+        try:
+            d = Path(tempfile.mkdtemp())
+            audit.SUBS_DIR, audit.SUBS_INDEX = d, d / "index.json"
+            audit.write_json(d / "5.json", {"course_id": "9", "course_name": "C", "title": "Essay", "submissions": [x]})
+            audit.SUBS.update(index={"5": {"course_id": "9", "course_name": "C", "title": "Essay", "read_at": 1.0, "skipped": "",
+                                           **audit.submissions_summary([x])}}, version=1)
+            p = audit.submissions_payload({"assignment_id": "5", "query": "ada"})
+            self.assertEqual((p["matches"], p["hits"][0]["grader"], p["hits"][0]["marks"]), (1, "Dr Marker", 1))
+            self.assertEqual(audit.submissions_payload({"assignment_id": "5", "query": "zzz"})["hits"], [])
+            self.assertEqual(audit.submission_detail({"assignment_id": "5", "id": "11"})["comments"][0]["text"], "Well argued")
+            self.assertEqual(audit.student_submissions("7")[0]["title"], "Essay")
+            self.assertIn("Argument: 8.0/10.0 (Good) - Clear", audit.submissions_csv({"assignment_id": "5"}))
+            self.assertIn("Argument", audit.submissions_csv({"assignment_id": "5", "kind": "marks"}))
+            self.assertIsNone(audit.submissions_csv({"assignment_id": "99"}))
+        finally:
+            audit.SUBS_DIR, audit.SUBS_INDEX = old[0], old[1]
+            audit.SUBS.clear(); audit.SUBS.update(old[2]); audit._SUBS_CACHE.clear()
+
+    def test_moderation_report(self):
+        import tempfile
+
+        def sub(i, score, marker, crit=2, scored=2, state="graded", ok=True):
+            return {"id": str(i), "user_id": str(i), "name": f"S{i}", "number": "", "grade": None if score is None else str(score), "score": score,
+                    "excused": False, "late": False, "missing": False, "submitted_at": "2027-01-0%dT10:00:00Z" % (1 + i % 8), "state": state,
+                    "assessors": [marker] if marker else [], "comments": [],
+                    "marks": [{"assessor": marker, "criterion": f"c{k}", "points": 1.0 if k < scored else None} for k in range(crit)] if marker else []}
+        subs = [sub(i, 34 + 2 * i, "A") for i in range(8)] + [sub(10 + i, 60 + i, "B") for i in range(8)]
+        subs += [sub(30, None, None, state="submitted"), sub(31, 70, "B", scored=1)]
+        old = (audit.SUBS_DIR, audit.SUBS_INDEX, dict(audit.SUBS), audit.MOD_DIR)
+        try:
+            d = Path(tempfile.mkdtemp())
+            audit.SUBS_DIR, audit.SUBS_INDEX, audit.MOD_DIR = d, d / "index.json", d / "mod"
+            audit.write_json(d / "9.json", {"course_id": "1", "course_name": "C", "title": "T", "points": 100,
+                                            "rubric": {"criteria": [{}, {}]}, "submissions": subs})
+            audit.SUBS.update(index={"9": {"read_at": 5.0, "skipped": ""}})
+            audit._SUBS_CACHE.clear()
+            r = audit.moderation_report({"assignment_id": "9"})
+            self.assertEqual((r["graded"], r["level"], r["boundary"]), (17, "ug", 40.0))
+            self.assertEqual(r["fails"], 3)                                   # 34, 36, 38 are under 40
+            self.assertEqual(audit.moderation_report({"assignment_id": "9", "level": "pg"})["fails"], 8)   # 34..48 all under 50
+            self.assertEqual(r["outstanding"]["n"], 1)
+            self.assertEqual((r["rubric"]["n"], r["rubric"]["list"][0]["problem"]), (1, "1 of 2 criteria scored"))
+            b, a = r["markers"]                                               # most marks first: B has nine
+            self.assertEqual((a["name"], b["name"]), ("A", "B"))
+            self.assertTrue(a["flag"] and b["flag"] and a["drift"] < 0 < b["drift"])
+            self.assertEqual(audit.box_stats([(1, "a", "x"), (2, "b", "y"), (3, "c", "z"), (100, "d", "w")])["outliers"][0]["id"], "d")
+            self.assertIsNone(audit.moderation_report({"assignment_id": "404"}))
+            sm = r["sample"]                                                  # UG: 3 fails + one from 40-50, 60-70 and 70+ (none in 50-60)
+            self.assertEqual([b["picked"] for b in sm["bands"]], [3, 1, 0, 1, 1])
+            self.assertEqual(sorted(x["band"] for x in sm["rows"]).count("Fail"), 3)
+            self.assertEqual(len(sm["rows"]), 6)
+            self.assertEqual([x["id"] for x in audit.moderation_report({"assignment_id": "9"})["sample"]["rows"]], [x["id"] for x in sm["rows"]])   # the draw is kept
+            pick = sm["rows"][-1]["id"]
+            self.assertTrue(audit.save_review_note({"assignment_id": "9", "id": pick, "checked": True, "notes": "second look"}))
+            self.assertIsNone(audit.save_review_note({"assignment_id": "9", "id": "999"}))
+            self.assertIsNone(audit.save_review_note({"assignment_id": "../x", "id": pick}))
+            back = [x for x in audit.moderation_report({"assignment_id": "9"})["sample"]["rows"] if x["id"] == pick][0]
+            self.assertEqual((back["checked"], back["notes"]), (True, "second look"))
+            self.assertEqual(len(audit.moderation_report({"assignment_id": "9", "level": "pg"})["sample"]["rows"]), 10)   # 8 fails + 60-70 + 70+
+        finally:
+            audit.SUBS_DIR, audit.SUBS_INDEX, audit.MOD_DIR = old[0], old[1], old[3]
+            audit.SUBS.clear(); audit.SUBS.update(old[2]); audit._SUBS_CACHE.clear()
+
+    def test_installer_and_browser_lookup(self):
+        import importlib.util, os, tempfile
+        spec = importlib.util.spec_from_file_location("lh_install", Path(__file__).parent / "tools" / "install.py")
+        inst = importlib.util.module_from_spec(spec); spec.loader.exec_module(inst)
+        exe = audit.find_chrome()
+        self.assertTrue(exe is None or os.path.exists(exe))
+        old = os.environ.get("XDG_DATA_HOME")
+        try:
+            d = tempfile.mkdtemp()
+            os.environ["XDG_DATA_HOME"] = d
+            inst.linux_shortcuts("https://canvas.example.ac.uk", False)
+            f = Path(d) / "applications" / "lighthouse.desktop"
+            text = f.read_text(encoding="utf-8")
+            self.assertIn("Exec=", text); self.assertIn("audit.py", text); self.assertIn("https://canvas.example.ac.uk", text)
+            inst.linux_shortcuts("https://canvas.example.ac.uk", True)
+            self.assertFalse(f.exists())
+        finally:
+            os.environ.pop("XDG_DATA_HOME", None) if old is None else os.environ.update(XDG_DATA_HOME=old)
 
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),

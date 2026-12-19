@@ -101,14 +101,54 @@
     .full .stud > .list { grid-column: 1; grid-row: 4; }
     .full .stud > .none { grid-column: 1; grid-row: 5; }
     .full .stud > .detail { grid-column: 2; grid-row: 1 / span 5; margin: 0; padding: 0 0 16px 28px; border-left: 1px solid #e6e6e6; }
-    .full .detail .back { display: none; }
+    .full .stud .detail .back { display: none; }
     .list, .detail, pre { overscroll-behavior: contain; }
     .limited { margin: 4px 0 10px; }
     .detail { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 4px 18px 12px; }
     .sname { font-size: 24px; line-height: 1.2; margin: 8px 0 2px; }
     .sb2 { margin: 0 0 6px; font: 400 12.5px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #8a8a8a; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px 18px; margin: 14px 0 6px; padding: 12px 0; border-top: 1px solid #e6e6e6; border-bottom: 1px solid #e6e6e6; }
+    .info { margin: 6px 0 4px; min-height: 2.8em; font: 400 13px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #1a1a1a; }
+    .legend { margin: 4px 0 6px; font: 400 12px/1.5 ${SANS}; color: #8a8a8a; }
+    .rep > * { margin-left: 0; margin-right: 0; }
+    .rep .eyebrow { margin-top: 28px; }
+    .rep .sname { margin: 10px 0 6px; }
+    .rep .stats { margin: 28px 0 12px; padding: 22px 0; gap: 24px 28px; }
+    .rep .alab { margin: 44px 0 14px; }
+    .rep .cline { margin: 0; padding: 10px 0; border-bottom: 1px solid #f0f0f0; }
+    .rep .legend { margin: 14px 0 10px; }
+    .rep .info { margin: 14px 0 10px; }
+    .rep .callout { margin: 18px 0 12px; padding: 12px 16px; }
+    .rep .sb2 { margin: 8px 0; }
+    .rep .cline .lnk { font: inherit; padding: 0; text-align: left; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
+    .rep .cline .lnk:hover { text-decoration-color: #1a1a1a; }
+    .miss { margin: 6px 0; padding: 6px 10px; border-left: 2px solid #1a1a1a; background: #f6f6f6; }
+    .miss .cline { font-weight: 500; }
+    .samp { width: 100%; border-collapse: collapse; font: 400 13px/1.4 ${SANS}; font-variant-numeric: tabular-nums; }
+    .samp th { text-align: left; font: 400 11px/1.3 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: #8a8a8a; padding: 0 12px 10px 0; border-bottom: 1px solid #1a1a1a; white-space: nowrap; }
+    .samp td { padding: 12px 12px 12px 0; border-bottom: 1px solid #e6e6e6; vertical-align: top; }
+    .samp tr.done td { color: #8a8a8a; }
+    .samp td.num, .samp th.num { text-align: right; }
+    .samp td.chk { text-align: center; } .samp th.chk { text-align: center; }
+    .samp input[type=checkbox] { width: 16px; height: 16px; accent-color: #1a1a1a; cursor: pointer; }
+    .samp input.note { width: 100%; min-width: 220px; box-sizing: border-box; font: 400 13px/1.4 ${SANS}; padding: 6px 8px; border: 1px solid #e6e6e6; background: #fff; color: #1a1a1a; border-radius: 0; }
+    .samp input.note:focus { outline: none; border-color: #1a1a1a; }
+    .samp a { color: #1a1a1a; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
+    .samp a:hover { text-decoration-color: #1a1a1a; }
+    .samp .lnk { font: inherit; padding: 0; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
+    .peek { position: fixed; z-index: 10; width: 380px; max-width: calc(100vw - 24px); box-sizing: border-box; padding: 14px 16px; background: #fff; border: 1px solid #1a1a1a; box-shadow: 0 6px 24px rgba(0,0,0,.12); pointer-events: none; font: 400 12.5px/1.45 ${SANS}; color: #1a1a1a; }
+    .peek .pn { font: 500 14px/1.3 ${SANS}; margin: 0 0 2px; }
+    .peek .pm { color: #8a8a8a; margin: 0 0 8px; }
+    .peek .pr { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-top: 1px solid #f0f0f0; font-variant-numeric: tabular-nums; }
+    .peek .pr span:last-child { white-space: nowrap; color: #555; }
+    .peek .pr.miss2 { background: #f6f6f6; border-left: 2px solid #1a1a1a; padding-left: 6px; font-weight: 500; }
+    .peek .pc { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid #e6e6e6; color: #555; }
+    .callout { margin: 6px 0; padding: 8px 12px; border-left: 2px solid #1a1a1a; background: #f6f6f6; font: 400 13px/1.45 ${SANS}; }
+    .stats .nm { font: 500 20px/1.2 ${SANS}; font-variant-numeric: tabular-nums; }
     .cline { font: 400 14px/1.4 ${SANS}; margin: 6px 0 0; overflow-wrap: anywhere; }
     .cline a { color: #1a1a1a; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
+    .detail .sb2 a { color: #1a1a1a; text-decoration: underline; text-decoration-color: #c8c8c8; text-underline-offset: .2em; }
+    .detail .sb2 a:hover { text-decoration-color: #1a1a1a; }
     .cline a:hover { text-decoration-color: #1a1a1a; }
     .detail .sb { font: 400 12px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #8a8a8a; margin: 0 0 6px; overflow-wrap: anywhere; }
     .hint { margin: 0 0 6px; font-size: 14px; color: #8a8a8a; }
@@ -198,6 +238,7 @@
       ['admin', 'Admin courses', 'courses in your limit that you are not enrolled on'],
       ['assignments', 'Assignments', 'every assignment with a deadline'],
       ['extensions', 'Extensions', 'overrides that name students (also reads assignments)'],
+      ['submissions', 'Submissions', 'grades, rubric marks, comments and markers (slow; reads assignments first)'],
       ['students', 'Students', 'class lists, for search by name or number (slow)'],
     ];
     let picked;
@@ -307,8 +348,10 @@
     const xlist = el('ul', '', [], 'list');
     xlist.setAttribute('role', 'listbox');
     const xnone = el('p', '', [], 'none');
-    const assignView = el('div', '', [
-      el('p', 'Assignments', [], 'eyebrow'), xsearch, el('p', '', [xmetaText, xreadB], 'meta'), xlist, xnone], 'find');
+    const adetail = el('div', '', [], 'detail');
+    adetail.hidden = true;
+    const xmeta = el('p', '', [xmetaText, xreadB], 'meta'), xeyebrow = el('p', 'Assignments', [], 'eyebrow');
+    const assignView = el('div', '', [xeyebrow, xsearch, xmeta, xlist, xnone, adetail], 'find');
     assignView.hidden = true;
     const studentsView = el('div', '', [
       el('p', 'Students', [], 'eyebrow'), ssearch, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find stud');
@@ -462,6 +505,261 @@
       if (full) setFull(false);                                   // from full page, drop back to the sidebar so Canvas shows
       window.open('/courses/' + h.course_id + '/assignments/' + h.id, '_blank', 'noopener,noreferrer');
     };
+    // ---- one assignment: its submissions (grade, marker, rubric marks, comments), read through Canvas's own read-only queries
+    let cur = null, aquery = 0, asig = '', subv = -1, subReading = false;
+    const dlText = (text, name) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], {type: 'text/csv'}));
+      a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    };
+    const headShown = (on) => { xeyebrow.hidden = xsearch.hidden = xmeta.hidden = !on; };
+    const closeAssignment = () => { cur = null; asig = ''; adetail.hidden = true; xlist.hidden = false; xnone.hidden = false; headShown(true); xsearch.focus(); };
+    const showAssignment = (h) => {
+      if (!/^\d+$/.test(h.course_id) || !/^\d+$/.test(h.id)) return;
+      cur = h; asig = ''; xlist.hidden = true; xnone.hidden = true; adetail.hidden = false; headShown(false);
+      adetail._top = null; adetail._q = null; adetail.replaceChildren();
+      paintAssignment(null);
+    };
+    const subLine = (x) => [x.grade === null || x.grade === undefined ? 'no grade' : String(x.grade),
+      x.grader ? 'marked by ' + x.grader : '', x.marks ? x.marks + ' rubric marks' : '', x.comments ? x.comments + (x.comments === 1 ? ' comment' : ' comments') : '',
+      x.late ? 'late' : '', x.missing ? 'missing' : '', x.excused ? 'excused' : ''].filter(Boolean).join(' \u00b7 ');
+    let reportScroll = null;                                        // where the report was, so Back to report returns to the same spot
+    const showSubmission = async (id, fromReport) => {
+      if (fromReport) reportScroll = adetail.scrollTop;
+      const d = await call('submission', {assignment_id: cur.id, id});
+      if (!d) return;
+      const lines = [fromReport ? btn('\u2039 Back to report', () => showReport(), 'lnk back') : btn('\u2039 Back to students', () => { paintAssignment(null); }, 'lnk back'),
+        el('p', d.name, [], 'sname'),
+        el('p', (d.number ? 'Student number ' + d.number + ' \u00b7 ' : '') + (d.grade === null ? 'no grade' : 'grade ' + d.grade) +
+          (d.assessors.length ? ' \u00b7 marked by ' + d.assessors.join(', ') : ''), [], 'sb2'),
+        el('p', 'Submitted ' + (d.submitted_at ? dateText(d.submitted_at) : 'never') + (d.graded_at ? ' \u00b7 graded ' + dateText(d.graded_at) : '') +
+          (d.attempt ? ' \u00b7 attempt ' + d.attempt : ''), [], 'sb2')];
+      const crit = d.criteria || [], seen = new Set();
+      const scored = (m) => m.points !== null && m.points !== undefined;
+      const miss = crit.filter(c => !d.marks.some(m => m.criterion === c.description && scored(m))).length;
+      const sg = el('a', 'Go to submission in SpeedGrader');
+      sg.href = '/courses/' + cur.course_id + '/gradebook/speed_grader?assignment_id=' + encodeURIComponent(cur.id) + '&student_id=' + encodeURIComponent(d.user_id);
+      sg.target = '_blank'; sg.rel = 'noopener noreferrer'; sg.onclick = () => { if (full) setFull(false); };
+      lines.splice(3, 0, el('p', '', [sg], 'sb2'));
+      lines.push(el('p', 'Rubric (' + (crit.length ? crit.length - miss + ' of ' + crit.length + ' criteria scored' : d.marks.length + ' marks') + ')', [], 'alab'));
+      if (miss) lines.push(el('p', miss + (miss === 1 ? ' criterion has' : ' criteria have') + ' no mark (highlighted).', [], 'callout'));
+      if (!crit.length && !d.marks.length) lines.push(el('p', 'No rubric marks.', [], 'sb2'));
+      const markRow = (m) => el('div', '', [el('div', m.criterion || 'Criterion', [], 'cline'),
+        el('div', [m.points === null ? '' : m.points + (m.criterion_points === null ? '' : ' / ' + m.criterion_points), m.rating, m.assessor].filter(Boolean).join(' \u00b7 '), [], 'sb'),
+        m.comment ? el('div', m.comment, [], 'sb') : el('span')]);
+      crit.forEach(c => {
+        const ms = d.marks.filter(m => m.criterion === c.description);
+        ms.forEach(m => seen.add(m));
+        if (ms.some(scored)) { ms.forEach(m => lines.push(markRow(m))); return; }
+        lines.push(el('div', '', [el('div', c.description || 'Criterion', [], 'cline'),
+          el('div', 'Not marked' + (c.points === null || c.points === undefined ? '' : ' (worth ' + c.points + ')') + (ms.length ? ' \u00b7 ' + ms.map(m => m.assessor).filter(Boolean).join(', ') : ''), [], 'sb')], 'miss'));
+      });
+      d.marks.filter(m => !seen.has(m)).forEach(m => lines.push(markRow(m)));
+      lines.push(el('p', 'Comments (' + d.comments.length + ')', [], 'alab'));
+      if (!d.comments.length) lines.push(el('p', 'No comments.', [], 'sb2'));
+      d.comments.forEach(c => lines.push(el('div', '', [el('div', c.text, [], 'cline'),
+        el('div', [c.author, c.at ? dateText(c.at) : '', c.draft ? 'draft' : ''].filter(Boolean).join(' \u00b7 '), [], 'sb')])));
+      adetail.replaceChildren(...lines);
+      asig = '';
+    };
+    // ---- moderation report: marks, fails, outstanding marking, incomplete rubrics, markers compared on horizontal boxplots
+    let rlevel = 'ug';
+    const NS = 'http://www.w3.org/2000/svg';
+    const svgel = (tag, attrs, parent, text) => {
+      const n = document.createElementNS(NS, tag);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      if (text !== undefined) n.textContent = text;
+      if (parent) parent.appendChild(n);
+      return n;
+    };
+    const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+    const boxplot = (rep, info) => {
+      const rows = [Object.assign({name: 'All marks'}, rep.stats)].concat(rep.markers.length > 1 ? rep.markers : []);
+      const W = Math.max(520, (adetail.clientWidth || 700) - 56), L = 190, R = 16, RH = 38, T = 6, H = T + rows.length * RH + 28;
+      const lo = Math.max(0, Math.floor(Math.min(...rows.map(r => r.min), rep.boundary) / 10) * 10 - 0);
+      const hi = Math.min(100, Math.max(Math.ceil(Math.max(...rows.map(r => r.max)) / 10) * 10, lo + 10));
+      const X = (v) => L + (v - lo) / (hi - lo) * (W - L - R);
+      const svg = svgel('svg', {viewBox: '0 0 ' + W + ' ' + H, width: W, role: 'img', 'aria-label': 'Boxplot of marks by marker'});
+      svg.style.maxWidth = 'none'; svg.style.height = 'auto'; svg.style.display = 'block'; svg.style.font = '12.5px Inter, "Segoe UI", sans-serif';
+      for (let t = lo; t <= hi; t += 10) {
+        svgel('line', {x1: X(t), x2: X(t), y1: T, y2: H - 24, stroke: '#e6e6e6'}, svg);
+        svgel('text', {x: X(t), y: H - 8, 'text-anchor': 'middle', fill: '#8a8a8a', 'font-size': 11.5}, svg, String(t));
+      }
+      if (rep.boundary >= lo && rep.boundary <= hi) {
+        svgel('line', {x1: X(rep.boundary), x2: X(rep.boundary), y1: T, y2: H - 24, stroke: '#1a1a1a', 'stroke-dasharray': '4 3'}, svg);
+      }
+      rows.forEach((r, i) => {
+        const y = T + i * RH + RH / 2, g = svgel('g', {tabindex: 0, style: 'cursor:pointer;outline:none'}, svg);
+        const label = (r.name.length > 24 ? r.name.slice(0, 23) + '\u2026' : r.name) + ' (' + r.n + ')';
+        svgel('text', {x: L - 8, y: y + 4, 'text-anchor': 'end', fill: r.flag ? '#1a1a1a' : '#555', 'font-weight': r.flag ? 600 : 400}, g, label);
+        if (r.flag) svgel('circle', {cx: 8, cy: y, r: 3, fill: '#1a1a1a'}, g);
+        svgel('rect', {x: L, y: y - RH / 2, width: W - L - R, height: RH, fill: 'transparent'}, g);
+        svgel('line', {x1: X(r.lo), x2: X(r.q1), y1: y, y2: y, stroke: '#1a1a1a'}, g);
+        svgel('line', {x1: X(r.q3), x2: X(r.hi), y1: y, y2: y, stroke: '#1a1a1a'}, g);
+        svgel('line', {x1: X(r.lo), x2: X(r.lo), y1: y - 5, y2: y + 5, stroke: '#1a1a1a'}, g);
+        svgel('line', {x1: X(r.hi), x2: X(r.hi), y1: y - 5, y2: y + 5, stroke: '#1a1a1a'}, g);
+        svgel('rect', {x: X(r.q1), y: y - 9, width: Math.max(1, X(r.q3) - X(r.q1)), height: 18, fill: i === 0 ? '#e6e6e6' : '#f4f4f4', stroke: '#1a1a1a'}, g);
+        svgel('line', {x1: X(r.median), x2: X(r.median), y1: y - 9, y2: y + 9, stroke: '#1a1a1a', 'stroke-width': 2.5}, g);
+        svgel('path', {d: 'M' + X(r.mean) + ' ' + (y - 5) + 'L' + (X(r.mean) + 5) + ' ' + y + 'L' + X(r.mean) + ' ' + (y + 5) + 'L' + (X(r.mean) - 5) + ' ' + y + 'Z', fill: '#fff', stroke: '#1a1a1a'}, g);
+        (r.outliers || []).forEach(o => {
+          const c = svgel('circle', {cx: X(o.pct), cy: y, r: 3.5, fill: '#fff', stroke: '#1a1a1a'}, g);
+          c.addEventListener('mouseenter', (ev) => { ev.stopPropagation(); info.textContent = o.name + ': ' + f1(o.pct) + '% (outlier, ' + r.name + ')'; });
+        });
+        const say = () => { info.textContent = r.name + ': ' + r.n + ' marks \u00b7 median ' + f1(r.median) + ' \u00b7 mean ' + f1(r.mean) + ' \u00b7 middle half ' +
+          f1(r.q1) + '\u2013' + f1(r.q3) + ' \u00b7 range ' + f1(r.min) + '\u2013' + f1(r.max) + ' \u00b7 sd ' + f1(r.sd) + ' \u00b7 ' + r.fails_text +
+          (r.drift === null || r.drift === undefined ? '' : ' \u00b7 ' + (r.drift >= 0 ? '+' : '') + f1(r.drift) + ' points against the others') + (r.flag ? ' \u00b7 CHECK' : ''); };
+        r.fails_text = (r.fails === undefined ? rep.fails : r.fails) + ' below ' + rep.boundary;
+        g.addEventListener('mouseenter', say); g.addEventListener('focus', say); g.addEventListener('click', say);
+      });
+      return svg;
+    };
+    // a slim preview on hover or focus; a click still opens the full page
+    const peekCache = new Map();
+    let peekEl = null, peekTimer = 0, peekFor = null;
+    const peekHide = () => { clearTimeout(peekTimer); peekFor = null; if (peekEl) { peekEl.remove(); peekEl = null; } };
+    const peekShow = async (target, id) => {
+      peekFor = target;
+      const key = cur.id + ':' + id;
+      let d = peekCache.get(key);
+      if (!d) { d = await call('submission', {assignment_id: cur.id, id}); if (d) peekCache.set(key, d); }
+      if (!d || peekFor !== target) return;
+      const crit = d.criteria || [], scored = (m) => m.points !== null && m.points !== undefined;
+      const rows = crit.length ? crit.map(c => {
+        const m = d.marks.find(x => x.criterion === c.description && scored(x));
+        return m ? el('div', '', [el('span', c.description || 'Criterion'), el('span', m.points + (m.criterion_points === null ? '' : ' / ' + m.criterion_points))], 'pr')
+                 : el('div', '', [el('span', c.description || 'Criterion'), el('span', 'not marked')], 'pr miss2');
+      }) : d.marks.map(m => el('div', '', [el('span', m.criterion || 'Criterion'), el('span', m.points === null ? '' : String(m.points))], 'pr'));
+      const c0 = d.comments.find(c => c.text);
+      const kids = [el('p', d.name, [], 'pn'), el('p', (d.grade === null ? 'no grade' : 'grade ' + d.grade) + (d.assessors.length ? ' \u00b7 ' + d.assessors.join(', ') : '') + ' \u00b7 ' + d.comments.length + (d.comments.length === 1 ? ' comment' : ' comments'), [], 'pm'), ...rows];
+      if (c0) kids.push(el('p', c0.text.length > 240 ? c0.text.slice(0, 239) + '\u2026' : c0.text, [], 'pc'));
+      if (!rows.length) kids.splice(2, 0, el('p', 'No rubric marks.', [], 'pm'));
+      if (peekEl) peekEl.remove();
+      peekEl = el('div', '', kids, 'peek'); root.appendChild(peekEl);
+      const r = target.getBoundingClientRect(), h = peekEl.offsetHeight, w = peekEl.offsetWidth;
+      const left = Math.max(12, Math.min(r.left, innerWidth - w - 12));
+      peekEl.style.left = left + 'px';
+      peekEl.style.top = (r.bottom + 8 + h > innerHeight - 8 ? Math.max(8, r.top - 8 - h) : r.bottom + 8) + 'px';
+    };
+    const peekable = (target, id) => {
+      const on = () => { clearTimeout(peekTimer); peekTimer = setTimeout(() => peekShow(target, id), 220); };
+      target.addEventListener('mouseenter', on); target.addEventListener('focus', on);
+      target.addEventListener('mouseleave', peekHide); target.addEventListener('blur', peekHide); target.addEventListener('click', peekHide);
+      return target;
+    };
+    adetail.addEventListener('scroll', peekHide);
+    const showReport = async () => {
+      peekHide(); peekCache.clear();
+      if (!cur) return;
+      if (!full) setFull(true);                                   // the boxplots need the width
+      const rep = await call('moderation', {assignment_id: cur.id, level: rlevel});
+      if (!rep || !rep.stats) { adetail.replaceChildren(btn('\u2039 Back to assignment', () => paintAssignment(null), 'lnk back'), el('p', 'No marks to report yet. Read submissions first.', [], 'sb2')); return; }
+      const st = rep.stats, info = el('p', 'Hover or tab to a row for its figures.', [], 'info');
+      const stat = (k, v) => el('div', '', [el('div', v, [], 'nm'), el('div', k, [], 'sb')]);
+      const toggle = el('p', '', [], 'sb2');
+      [['ug', 'Undergraduate (40)'], ['pg', 'Postgraduate (50)']].forEach(([k, name]) => {
+        const b = btn(name, () => { rlevel = k; showReport(); }, k === rlevel ? 'btn' : 'lnk');
+        toggle.append(b, el('span', '  '));
+      });
+      const list = (rows, fmt) => el('div', '', rows.map(x => {
+        const row = el('div', '', [peekable(btn(x.name, () => showSubmission(x.id, true), 'lnk'), x.id), el('span', fmt(x))], 'cline');
+        return row;
+      }));
+      const more = (shown, n) => n > shown ? el('p', (n - shown) + ' more not listed.', [], 'sb2') : el('span');
+      const lines = [btn('\u2039 Back to assignment', () => paintAssignment(null), 'lnk back'),
+        el('p', 'Moderation report', [], 'eyebrow'), el('p', rep.title, [], 'sname'),
+        el('p', rep.course_name.split(' - ')[0] + ' \u00b7 out of ' + rep.points + (rep.no_points ? ' (no points set: nothing can be graded as a percentage)' : ''), [], 'sb2'), toggle,
+        el('div', '', [stat('graded', String(rep.graded) + ' of ' + rep.submissions), stat('mean', f1(st.mean) + '%'), stat('median', f1(st.median) + '%'),
+          stat('standard deviation', f1(st.sd)), stat('lowest \u2013 highest', f1(st.min) + ' \u2013 ' + f1(st.max)),
+          stat('below ' + rep.boundary + '%', rep.fails + ' (' + f1(rep.fail_pct) + '%)')], 'stats'),
+        el('p', 'Markers compared', [], 'alab'), boxplot(rep, info),
+        el('p', 'Box: middle half of the marks \u00b7 bar: median \u00b7 diamond: mean \u00b7 whiskers: 1.5 \u00d7 the middle half \u00b7 circles: outliers \u00b7 dashed line: pass mark.', [], 'legend'), info];
+      const flagged = rep.markers.filter(m => m.flag);
+      lines.push(el('p', rep.markers.length < 2 ? 'Only one marker recorded, so there is nothing to compare.' :
+        flagged.length ? 'Check: ' + flagged.map(m => m.name + ' (' + (m.drift >= 0 ? '+' : '') + f1(m.drift) + ' points)').join(', ') + '.'
+        : 'No marker\u2019s mean is 5 or more points from the others\u2019.', [], flagged.length ? 'callout' : 'sb2'));
+      lines.push(el('p', 'A marker is flagged when their mean is 5 or more points from everyone else\u2019s (at least 5 marks each). Markers come from rubric assessors; marks without a rubric are grouped as \u201cMarker not recorded\u201d.', [], 'legend'));
+      const sm = rep.sample;
+      if (sm) {
+        const head = el('p', 'Moderation sample (' + sm.rows.length + ')', [], 'alab');
+        const prog = el('p', '', [], 'sb2');
+        const showProg = () => { prog.textContent = sm.rows.filter(r => r.checked).length + ' of ' + sm.rows.length + ' checked \u00b7 every fail plus ' + Math.round(sm.fraction * 100) +
+          '% of each band (at least one): ' + sm.bands.map(b => b.label + ' ' + b.picked + (b.label.indexOf('Fail') === 0 ? '' : ' of ' + b.n)).join(', ') + '.'; };
+        showProg();
+        const save = (id, patch) => call('moderation_note', Object.assign({assignment_id: cur.id, id}, patch));
+        const th = (t, c) => el('th', t, [], c || '');
+        const tb = el('tbody');
+        sm.rows.forEach(r => {
+          const sg = el('a', r.name);
+          sg.href = '/courses/' + cur.course_id + '/gradebook/speed_grader?assignment_id=' + encodeURIComponent(cur.id) + '&student_id=' + encodeURIComponent(r.user_id);
+          sg.target = '_blank'; sg.rel = 'noopener noreferrer'; sg.title = 'Open in SpeedGrader'; sg.onclick = () => { if (full) setFull(false); };
+          const cb = el('input'); cb.type = 'checkbox'; cb.checked = r.checked; cb.setAttribute('aria-label', 'Checked: ' + r.name);
+          const note = el('input', '', [], 'note'); note.type = 'text'; note.value = r.notes; note.maxLength = 2000; note.placeholder = 'Notes'; note.setAttribute('aria-label', 'Notes: ' + r.name);
+          ['keydown', 'keyup', 'keypress'].forEach(k => note.addEventListener(k, (ev) => ev.stopPropagation()));
+          const tr = el('tr', '', [el('td', '', [sg]), el('td', r.number || ''), el('td', f1(r.pct) + '%', [], 'num'), el('td', r.band), el('td', r.marker),
+            el('td', '', [peekable(btn('Rubric', () => showSubmission(r.id, true), 'lnk'), r.id)]), el('td', '', [cb], 'chk'), el('td', '', [note])], r.checked ? 'done' : '');
+          cb.onchange = () => { r.checked = cb.checked; tr.className = r.checked ? 'done' : ''; showProg(); save(r.id, {checked: r.checked}); };
+          let t = 0;
+          note.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => save(r.id, {notes: note.value}), 400); });
+          note.addEventListener('change', () => { clearTimeout(t); save(r.id, {notes: note.value}); });
+          tb.append(tr);
+        });
+        const table = el('table', '', [el('thead', '', [el('tr', '', [th('Student'), th('Number'), th('Mark', 'num'), th('Band'), th('Marker'), th('Details'), th('Checked?', 'chk'), th('Notes')])]), tb], 'samp');
+        lines.push(head, prog, sm.rows.length ? table : el('p', 'No marks to sample from.', [], 'sb2'),
+          el('p', '', [btn('Draw a new sample', async () => { await call('moderation_redraw', {assignment_id: cur.id, level: rlevel}); showReport(); }, 'lnk')], 'sb2'));
+      }
+      lines.push(el('p', 'Outstanding marking (' + rep.outstanding.n + ')', [], 'alab'));
+      lines.push(rep.outstanding.n ? list(rep.outstanding.list, x => (x.number ? ' \u00b7 ' + x.number : '') + ' \u00b7 submitted ' + dateText(x.submitted)) : el('p', 'Everything submitted has a mark.', [], 'sb2'));
+      lines.push(more(rep.outstanding.list.length, rep.outstanding.n));
+      lines.push(el('p', 'Rubric problems (' + rep.rubric.n + ')', [], 'alab'));
+      lines.push(!rep.rubric.criteria ? el('p', 'This assignment has no rubric.', [], 'sb2')
+        : rep.rubric.n ? list(rep.rubric.list, x => ' \u00b7 ' + x.problem + (x.marker ? ' \u00b7 ' + x.marker : '') + (x.grade ? ' \u00b7 grade ' + x.grade : ''))
+        : el('p', 'Every mark has a complete rubric (' + rep.rubric.criteria + ' criteria).', [], 'sb2'));
+      lines.push(more(rep.rubric.list.length, rep.rubric.n));
+      adetail.replaceChildren(el('div', '', lines, 'rep'));
+      if (reportScroll !== null) { adetail.scrollTop = reportScroll; reportScroll = null; }
+    };
+    const paintAssignment = async (r) => {
+      if (!cur) return;
+      const q = ++aquery;
+      const p = r || await call('submissions', {assignment_id: cur.id, query: adetail._q ? adetail._q.value : ''});
+      if (!p || q !== aquery || !cur) return;
+      subReading = p.reading; subv = p.version;
+      const e = p.entry;
+      if (!adetail._top) {                                        // built once per assignment, so the search box keeps its focus
+        const qin = el('input', '', [], 'search');
+        qin.type = 'text'; qin.placeholder = 'Student name, number, grade or marker'; qin.autocomplete = 'off'; qin.spellcheck = false;
+        ['keydown', 'keyup', 'keypress'].forEach(k => qin.addEventListener(k, (ev) => ev.stopPropagation()));
+        let t = 0;
+        qin.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => paintAssignment(null), 150); });
+        adetail._q = qin; adetail._top = el('div'); adetail._body = el('div');
+      }
+      const open = el('a', 'Open in Canvas'); open.href = '/courses/' + cur.course_id + '/assignments/' + cur.id;
+      open.target = '_blank'; open.rel = 'noopener noreferrer'; open.onclick = () => { if (full) setFull(false); };
+      const readB = btn(e ? 'Read again' : 'Read submissions', () => { call('submissions_read', {course_id: cur.course_id, assignment_id: cur.id}).then(paintAssignment); }, 'lnk');
+      readB.disabled = p.reading;
+      const status = p.reading ? 'Reading submissions: ' + (p.note || 'starting')
+        : !e ? 'Submissions not read yet. A large class takes a minute or two.'
+        : e.skipped ? 'Skipped: ' + e.skipped + '. Lighthouse does not reveal names on anonymously marked assignments.'
+        : e.n + ' submissions \u00b7 ' + e.graded + ' graded \u00b7 ' + e.with_rubric + ' with rubric marks \u00b7 ' + e.comments + ' comments \u00b7 ' +
+          (e.graders || 'no') + ' marker name' + (e.graders === 1 ? '' : 's') + ' \u00b7 read ' + ago(e.read_at);
+      const csv = (kind, name) => async () => { const tx = await call('submissions_csv', {assignment_id: cur.id, kind}); if (tx) dlText(tx, name); };
+      const hasData = !!(e && !e.skipped && e.n);
+      adetail._top.replaceChildren(btn('\u2039 Back to assignments', closeAssignment, 'lnk back'),
+        el('p', cur.title || 'Assignment', [], 'sname'),
+        el('p', cur.course_name.split(' - ')[0] + (cur.due ? ' \u00b7 due ' + whenText(cur.due) : ' \u00b7 multiple dates'), [], 'sb2'),
+        el('p', '', [open, el('span', '  \u00b7  '), readB], 'sb2'), el('p', status, [], 'sb2'),
+        ...(hasData ? [el('p', '', [btn('Moderation report', () => showReport(), 'btn'), el('span', '  ')], 'sb2'),
+          el('p', '', [btn('Download CSV', csv('summary', 'submissions.csv'), 'lnk'), el('span', '  \u00b7  '),
+          btn('Download rubric marks CSV', csv('marks', 'rubric-marks.csv'), 'lnk')], 'sb2')] : []));
+      adetail._q.hidden = !hasData;
+      adetail._body.replaceChildren(...(hasData ? [el('ul', '', p.hits.map(x => {
+        const li = el('li', '', [el('div', x.name, [], 'nm'), el('div', [x.number, subLine(x)].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
+        li.onclick = () => showSubmission(x.id);
+        return li;
+      }), 'list'), el('p', p.matches > p.hits.length ? (p.matches - p.hits.length) + ' more. Keep typing.' : p.matches ? '' : 'No student matches.', [], 'none')] : []));
+      if (adetail.firstChild !== adetail._top) adetail.replaceChildren(adetail._top, adetail._q, adetail._body);
+    };
     let xsig = '';
     const renderAssignments = () => {
       const sig = JSON.stringify(xhits);
@@ -472,7 +770,7 @@
         const due = h.due ? 'due ' + whenText(h.due) : 'multiple dates';
         const li = el('li', '', [el('div', h.title || 'Assignment', [], 'nm'), el('div', h.course_name.split(' - ')[0] + ' \u00b7 ' + due, [], 'sb')], 'item');
         li.setAttribute('role', 'option');
-        li.onclick = () => openAssignment(h);
+        li.onclick = () => showAssignment(h);
         li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && xsel !== i) { xsel = i; hiliteX(); } };
         return li;
       }));
@@ -494,7 +792,7 @@
       e.stopPropagation();
       if (e.key === 'ArrowDown') { xsel = Math.min(xsel + 1, xhits.length - 1); hiliteX(); e.preventDefault(); }
       else if (e.key === 'ArrowUp') { xsel = Math.max(xsel - 1, 0); hiliteX(); e.preventDefault(); }
-      else if (e.key === 'Enter' && xhits[xsel]) openAssignment(xhits[xsel]);
+      else if (e.key === 'Enter' && xhits[xsel]) showAssignment(xhits[xsel]);
       else if (e.key === 'Escape') { if (xsearch.value) { xsearch.value = ''; searchAssignments(); } else xsearch.blur(); }
     });
     xsearch.addEventListener('keyup', (e) => e.stopPropagation());
@@ -699,6 +997,7 @@
       if (r.sv !== sv) { sv = r.sv; searchStudents(); }
       if (r.areading !== xreading || (r.areading && r.anote !== xnote)) { xreading = r.areading; xnote = r.anote; showXMeta(); }
       if (r.av !== xv) { xv = r.av; searchAssignments(); }
+      if (cur && (r.subv !== subv || r.subr !== subReading)) paintAssignment(null);
     };
     // Alt+K from anywhere on the page: open the sidebar at the course search
     const onKey = (e) => {

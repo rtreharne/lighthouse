@@ -31,6 +31,22 @@ The panel opens on a landing page; **Begin** shows the controls. Click its title
 to fold it sideways. The typeface is Cormorant Garamond (SIL Open Font License,
 `assets/OFL.txt`).
 
+## Installing from a bundle (for other people)
+
+`python tools/build_bundle.py` (needs internet; users never do) writes two files to `dist/`:
+
+- `lighthouse-windows-x64.zip` (about 56 MB): its own Python 3.12 (the official embeddable one), the Playwright
+  wheels, the app and an installer. The user extracts it somewhere they own, double-clicks `INSTALL.bat` (or runs
+  `python\python.exe install.py`), and gets a Desktop and Start-menu shortcut. No admin rights, no internet, no
+  system Python. Chrome must be installed.
+- `lighthouse-linux-x64.tar.gz` (about 59 MB): the Playwright wheels for Python 3.10 to 3.13 and the app. The user runs
+  `./install.sh` (Python 3.9+; any other Python falls back to PyPI). It writes a `.desktop` launcher and `start-lighthouse.sh`.
+  Needs Chrome, Chromium or Edge, and on a minimal system `libatomic1` for Playwright's Node (the installer says so).
+
+`install.py --url https://...` changes the Canvas address, `--remove` takes the shortcuts away, `--no-shortcuts` skips them.
+Nothing under `data/` is ever bundled. Tested 2026-12-19: Windows bundle installed and started on a clean folder;
+Linux bundle installed and passed the unit tests on Ubuntu 24.04 (WSL); a real Linux desktop launch is untried.
+
 ## Course switcher
 
 The **Courses** tab searches every course on your `/courses` page (about 1,150 for one
@@ -45,6 +61,17 @@ Admin courses aren't on your `/courses` page. The tool finds the accounts you ad
 there are any, an **Admin** tab appears; if there are none, the tab is not shown at all.
 It lists your accounts: type your words and choose one, and Canvas's own admin search opens
 with them filled in (`/accounts/ID?search_term=...`); Canvas does the searching.
+
+## Start from an icon
+
+`install-shortcuts.ps1` puts a **Lighthouse** shortcut on your Desktop and in the Start menu, so you can start it
+by double-clicking, or by typing "Lighthouse" into Windows search. Run it once from the project folder in
+PowerShell (`.\install-shortcuts.ps1`; add `-Remove` to take them away, `-Url` for another Canvas address).
+It starts the normal program, not `--dev`, with no console window; what it would have printed goes to
+`data/lighthouse.log` (replaced each run, git-ignored). Close the Lighthouse Chrome window to quit. Only one
+Lighthouse window can use the profile at a time, so close a `--dev` window before using the icon.
+The icon is `assets/lighthouse.ico`, drawn by `make_icon.py` (run it again to change the design).
+To pin it to the taskbar, right-click the shortcut or the running window and choose Pin.
 
 ## Full page
 
@@ -122,3 +149,12 @@ To log out completely, close the program and delete `data/profile/`.
 
 Settings (year, pause, paths, selectors) are at the top of `audit.py`.
 Tests: `python -m unittest` (needs no browser or Playwright).
+
+
+## Submissions
+
+Open an assignment on the Assignments tab and press **Read submissions**: grade, marker, rubric marks and comments for every student, searchable, with two CSV downloads (summary, and one row per rubric criterion). The **Submissions** tick box on the Sync tab does the same for every assignment with a deadline in your limit (anonymously marked ones are skipped). This uses Canvas's own read-only GraphQL queries from the signed-in page; nothing is written to Canvas. Results are plain JSON files in `data/submissions/`, which stay on this machine.
+
+On an assignment's page, **Moderation report** shows mean, median and spread, fails against the undergraduate (40) or postgraduate (50) pass mark, submissions still unmarked, incomplete rubrics, and each marker's marks side by side on horizontal boxplots (hover or tab to a row for its figures).
+
+The report also draws a **moderation sample**: every fail plus 10% of each mark band (UG: 40-50, 50-60, 60-70, 70+; PG: 50-60, 60-70, 70+; rounded up, at least one per band). It is a full-width table with the student (a link straight to SpeedGrader), number, mark, band, marker, a **Rubric** link, a **Checked?** tick box and a **Notes** box. The draw is kept so it does not change when you reopen the report (**Draw a new sample** redraws it), and ticks and notes are saved locally in `data/moderation/`; nothing is written to Canvas. Hovering a Rubric link (or a name under Outstanding marking or Rubric problems) shows a slim preview of the marks and first comment; clicking opens the student's page, which lists every rubric criterion, highlights any with no mark, links to SpeedGrader, and has **Back to report** returning to where you were.

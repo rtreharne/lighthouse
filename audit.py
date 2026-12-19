@@ -17,12 +17,16 @@ restarts this program. It makes Chrome listen on 127.0.0.1 for a debugger: see R
 """
 import base64
 import csv
+import io
 import json
 import os
+import math
 import queue
+import random
 import re
 import secrets
 import shutil
+import statistics
 import subprocess
 import sys
 import threading
@@ -32,6 +36,10 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, urlparse
+
+_LIB = Path(__file__).parent / "lib"        # the installer bundle puts Playwright here (see tools/setup_bundle.py)
+if _LIB.is_dir():
+    sys.path.insert(0, str(_LIB))
 
 # ---- settings (change here) --------------------------------------------------
 START_YEAR = 26          # first year of the pair: 26 = 2026/27. None = any year.
@@ -274,6 +282,14 @@ ASSIGN_FILE = DATA / "assignments.json"              # every assignment with a d
 ASSIGN = {"courses": {}, "updated": 0, "version": 0, "reading": False, "note": ""}
 ASSIGN_MAX_AGE = 24 * 3600                          # a course read within a day is not read again
 ASSIGN_HITS = 60
+SUBS_DIR = DATA / "submissions"                      # one JSON file per assignment (students, grades, rubric marks, comments)
+MOD_DIR = DATA / "moderation"                        # per assignment: the drawn sample, ticks and notes (local, git-ignored)
+SUBS_INDEX = SUBS_DIR / "index.json"                 # a small summary of each, so the panel need not open every file
+SUBS = {"index": {}, "version": 0, "reading": False, "note": ""}
+SUBS_MAX_AGE = 24 * 3600                             # an assignment read within a day is not read again by a sweep
+SUBS_HITS = 80
+SUBS_SKIP_ANONYMOUS = True                           # anonymously marked assignments are not de-anonymised
+ONE = {"course": "", "assignment": ""}               # the assignment a single read was asked for
 STUDENT_MAX_SCROLLS = 60          # People page scrolls per course (50 people each)
 STUDENTS_MAX_AGE = 24 * 3600      # a course read more recently than this is not read again
 ADMIN_MAX_PAGES = 100             # admin search pages read per account and search word (15 courses a page)
@@ -290,7 +306,7 @@ def log(msg):
 PROGRESS = {"label": "", "done": 0, "total": 0, "started": 0.0, "unit": "courses"}
 # a sync runs the ticked steps one after another; each step has its own progress
 SYNC_STEPS = (("courses", "Course list"), ("admin", "Admin courses"), ("assignments", "Assignments"),
-              ("extensions", "Extensions"), ("students", "Students"))
+              ("extensions", "Extensions"), ("submissions", "Submissions"), ("students", "Students"))
 SYNC = {"keys": [], "step": 0, "started": 0.0}      # keys: what this run does, in order; step: 1-based, 0 = not syncing
 
 
@@ -347,6 +363,41 @@ FETCH_JS = """async (p) => {
 }"""
 
 
+# Owner's decision, 2026-12-19: submissions (grades, rubric marks, comments) are only practical to read through Canvas's own
+# GraphQL endpoint, so this program may send *read-only queries* there, from the list below and nothing else (no REST /api/
+# paths, no mutations). check_query and the tests enforce it. Reader.get still refuses every /api/ path.
+GRAPHQL_PATH = "/api/graphql"
+GRAPHQL_JS = """async ([path, query, variables]) => {
+  const tok = decodeURIComponent((document.cookie.split('; ').find(c => c.startsWith('_csrf_token=')) || '').split('=').slice(1).join('='));
+  const r = await fetch(path, {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': tok},
+    body: JSON.stringify({query, variables})});
+  let body = null;
+  try { body = await r.json(); } catch (e) {}
+  return {status: r.status, url: r.url, body};
+}"""
+SUBS_PAGE = 50                                   # submissions per request (comments and rubric marks ride along)
+QUERIES = {
+    "assignment": """query($id: ID!) { assignment(id: $id) { _id name anonymizeStudents anonymousGrading
+        moderatedGrading { enabled } hasRubric pointsPossible gradesPublished
+        rubric { title pointsPossible criteria { _id description points } } } }""",
+    "submissions": """query($id: ID!, $n: Int!, $c: String) { assignment(id: $id) {
+        submissionsConnection(first: $n, after: $c, filter: {states: [submitted, graded, pending_review]}) {
+          pageInfo { hasNextPage endCursor }
+          nodes { _id attempt grade score gradedAt submittedAt late missing excused state gradingStatus
+            user { _id name sisId loginId }
+            commentsConnection(first: 50) { nodes { comment createdAt draft author { name } } }
+            rubricAssessmentsConnection(first: 10) { nodes { score assessor { name }
+              assessmentRatings { points comments description criterion { _id description points } } } } } } } }""",
+}
+
+
+def check_query(query):
+    """Only a plain read-only query may go out."""
+    if not re.match(r"\s*query\b", query) or re.search(r"\b(mutation|subscription)\b", query, re.I):
+        raise ValueError("Refusing: only read-only queries may be sent.")
+
+
 class Reader:
     def __init__(self, page, base):
         self.page, self.base = page, base
@@ -384,6 +435,23 @@ class Reader:
             if i + at_once < len(paths):
                 self.pause()
         return out
+
+    def graphql(self, name, variables=None):
+        """Run one of the read-only queries in QUERIES (by name) through Canvas's own GraphQL endpoint, from inside the
+        Canvas page so it uses your session. Nothing else can be sent: the text comes from QUERIES, never from the caller."""
+        query = QUERIES[name]                      # KeyError for anything not on the list
+        check_query(query)
+        if urlparse(self.page.url).netloc != self.host:
+            raise RuntimeError("The browser tab is not on Canvas. Log in first, then retry.")
+        r = self.page.evaluate(GRAPHQL_JS, [GRAPHQL_PATH, query, variables or {}])
+        if r["status"] in (401, 403) or "/login" in (r.get("url") or ""):
+            raise RuntimeError("Not logged in to Canvas, or not allowed to read this.")
+        if r["status"] != 200 or not isinstance(r["body"], dict):
+            raise RuntimeError(f"GraphQL {name}: HTTP {r['status']}")
+        errors = r["body"].get("errors")
+        if errors:
+            raise RuntimeError(f"GraphQL {name}: " + str((errors[0] or {}).get("message", "error"))[:120])
+        return r["body"].get("data") or {}
 
     def pause(self):
         self.page.wait_for_timeout(PAUSE_MS)
@@ -1046,6 +1114,438 @@ def sweep(rd):
             log(f"Saved {RESULTS}")
 
 
+def write_json(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_submissions_index():
+    try:
+        d = json.loads(SUBS_INDEX.read_text(encoding="utf-8"))
+        with LOCK:
+            SUBS.update(index=d, version=int(time.time()))
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def parse_submission(node):
+    """One submission as stored: who, grade, who marked it (the rubric assessors), comments, rubric marks."""
+    u = node.get("user") or {}
+    sis = u.get("sisId") or ""
+    m = RE_NINE.search(sis) or RE_NINE.search(u.get("loginId") or "")
+    comments = [{"author": (c.get("author") or {}).get("name") or "", "at": c.get("createdAt") or "",
+                 "draft": bool(c.get("draft")), "text": c.get("comment") or ""}
+                for c in (node.get("commentsConnection") or {}).get("nodes") or []]
+    marks, assessors = [], []
+    for ra in (node.get("rubricAssessmentsConnection") or {}).get("nodes") or []:
+        who = (ra.get("assessor") or {}).get("name") or ""
+        if who and who not in assessors:
+            assessors.append(who)
+        for r in ra.get("assessmentRatings") or []:
+            cr = r.get("criterion") or {}
+            marks.append({"assessor": who, "assessment_score": ra.get("score"), "criterion": cr.get("description") or "",
+                          "criterion_points": cr.get("points"), "points": r.get("points"),
+                          "rating": r.get("description") or "", "comment": r.get("comments") or ""})
+    return {"id": node.get("_id") or "", "user_id": u.get("_id") or "", "name": u.get("name") or "",
+            "number": m.group(0) if m else "", "sis": sis, "attempt": node.get("attempt"),
+            "grade": node.get("grade"), "score": node.get("score"), "graded_at": node.get("gradedAt") or "",
+            "submitted_at": node.get("submittedAt") or "", "late": bool(node.get("late")), "missing": bool(node.get("missing")),
+            "excused": bool(node.get("excused")), "state": node.get("state") or "", "grading_status": node.get("gradingStatus") or "",
+            "assessors": assessors, "comments": comments, "marks": marks}
+
+
+def submissions_summary(subs):
+    return {"n": len(subs), "graded": sum(1 for x in subs if x["grade"] is not None),
+            "with_rubric": sum(1 for x in subs if x["marks"]), "comments": sum(len(x["comments"]) for x in subs),
+            "graders": len({a for x in subs for a in x["assessors"]})}
+
+
+def read_assignment_submissions(rd, course, aid, title):
+    """Read every submission of one assignment (grade, rubric marks, comments, assessor names) into
+    data/submissions/<id>.json. Returns the summary, or None if stopped. Read-only queries only."""
+    meta = (rd.graphql("assignment", {"id": aid}).get("assignment") or {})
+    if not meta:
+        raise RuntimeError("assignment not found")
+    entry = {"course_id": course["id"], "course_name": course["name"], "title": title or meta.get("name") or "",
+             "read_at": time.time(), "skipped": ""}
+    if SUBS_SKIP_ANONYMOUS and (meta.get("anonymizeStudents") or meta.get("anonymousGrading")):
+        entry.update(skipped="anonymous marking", n=0, graded=0, with_rubric=0, comments=0, graders=0)
+    else:
+        subs, cursor = [], None
+        for _ in range(200):
+            d = (rd.graphql("submissions", {"id": aid, "n": SUBS_PAGE, "c": cursor}).get("assignment") or {}).get("submissionsConnection") or {}
+            subs += [parse_submission(n) for n in d.get("nodes") or []]
+            page = d.get("pageInfo") or {}
+            if not page.get("hasNextPage"):
+                break
+            if STOP.is_set():
+                return None
+            cursor = page.get("endCursor")
+            rd.pause()
+        entry.update(submissions_summary(subs))
+        entry["moderated"] = bool((meta.get("moderatedGrading") or {}).get("enabled"))
+        write_json(SUBS_DIR / f"{aid}.json", dict(entry, assignment_id=aid, points=meta.get("pointsPossible"),
+                                                  rubric=meta.get("rubric"), submissions=subs))
+    with LOCK:
+        SUBS["index"][aid] = entry
+        SUBS["version"] += 1
+        snapshot = dict(SUBS["index"])
+    write_json(SUBS_INDEX, snapshot)
+    return entry
+
+
+def submission_line(entry):
+    if entry["skipped"]:
+        return f"skipped ({entry['skipped']})"
+    return (f"{entry['n']} submissions, {entry['graded']} graded, {entry['with_rubric']} with rubric marks, "
+            f"{entry['comments']} comments, {entry['graders']} assessor name{'' if entry['graders'] == 1 else 's'}")
+
+
+def read_one_submissions(rd):
+    """The single assignment in ONE: all its submissions."""
+    cid, aid = ONE["course"], ONE["assignment"]
+    try:
+        with LOCK:
+            course = next((c for c in COURSES["list"] + COURSES["admin"] if c["id"] == cid), {"id": cid, "name": f"Course {cid}"})
+            title = next((a["title"] for a in ASSIGN["courses"].get(cid, {}).get("assignments", []) if a["id"] == aid), "")
+            SUBS["note"] = title[:40]
+        log(f"Reading the submissions of \"{title[:60]}\" in {course['name'][:50]} (grades, rubric marks, comments)...")
+        progress_start("Reading submissions", 1, "assignments")
+        t0 = time.time()
+        entry = read_assignment_submissions(rd, course, aid, title)
+        if entry is None:
+            return log("Stopped.")
+        progress_done()
+        log(f"    {submission_line(entry)}, in {time.time() - t0:.0f} s")
+    except Exception as e:
+        log(f"Error: {e}")
+    finally:
+        with LOCK:
+            SUBS.update(reading=False, note="")
+        progress_end()
+
+
+def read_submissions(rd):
+    """Sweep: the submissions of every assignment with a deadline in the courses inside the limit (from the Assignments
+    list), skipping those read in the last day and anonymously marked ones. Needs the assignment list first."""
+    try:
+        with LOCK:
+            limited = bool(SCOPE["codes"] or SCOPE["terms"])
+        if not limited:
+            return log("Set a limit first (Courses tab), so only the courses you care about are read.")
+        courses = courses_payload()["list"]
+        with LOCK:
+            todo = [(c, a) for c in courses for a in ASSIGN["courses"].get(c["id"], {}).get("assignments", [])
+                    if not (SUBS["index"].get(a["id"]) and time.time() - SUBS["index"][a["id"]]["read_at"] < SUBS_MAX_AGE)]
+            unlisted = sum(1 for c in courses if c["id"] not in ASSIGN["courses"])
+        log(f"Reading submissions for {len(todo)} assignments in {len({c['id'] for c, _ in todo})} courses "
+            f"(assignments read in the last day are skipped).")
+        if unlisted:
+            log(f"    {unlisted} courses have no assignment list yet: read Assignments first to include them.")
+        log("Method: read-only queries to Canvas's own GraphQL, 50 submissions at a time, with rubric marks and comments; "
+            + ("anonymously marked assignments are skipped." if SUBS_SKIP_ANONYMOUS else "anonymous marking included."))
+        progress_start("Reading submissions", len(todo), "assignments")
+        done = skipped = total = 0
+        for i, (course, a) in enumerate(todo, 1):
+            if STOP.is_set():
+                return log("Stopped. What was read is kept.")
+            with LOCK:
+                SUBS["note"] = f"{i}/{len(todo)} {a['title'][:34]}"
+            rd.pause()
+            t0 = time.time()
+            try:
+                entry = read_assignment_submissions(rd, course, a["id"], a["title"])
+            except Exception as e:
+                log(f"[{i}/{len(todo)}] {course['name'].split(' - ')[0]} \u00b7 {a['title'][:50]}: skipped: {e}")
+                progress_done()
+                continue
+            if entry is None:
+                return log("Stopped. What was read is kept.")
+            progress_done()
+            done += 1
+            skipped += bool(entry["skipped"])
+            total += entry["n"]
+            log(f"[{i}/{len(todo)}] {course['name'].split(' - ')[0]} \u00b7 {a['title'][:50]}: {submission_line(entry)}, {time.time() - t0:.0f} s")
+        log(f"Done. {done} assignments read ({skipped} skipped); {total} submissions in all.")
+    finally:
+        with LOCK:
+            SUBS.update(reading=False, note="")
+        progress_end()
+
+
+_SUBS_CACHE = {}
+
+
+def load_submissions_file(aid):
+    """The stored file of one assignment (kept in memory until it is read again)."""
+    with LOCK:
+        entry = SUBS["index"].get(aid)
+    if not entry or entry.get("skipped"):
+        return None
+    key = (aid, entry["read_at"])
+    if _SUBS_CACHE.get("key") != key:
+        try:
+            _SUBS_CACHE.update(key=key, data=json.loads((SUBS_DIR / f"{aid}.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
+    return _SUBS_CACHE["data"]
+
+
+def grader_text(sub):
+    return "; ".join(sub["assessors"])
+
+
+def submissions_payload(arg):
+    """For the assignment page: its summary and the submissions that match the query (name, number or grade)."""
+    arg = arg if isinstance(arg, dict) else {}
+    aid, words = str(arg.get("assignment_id") or ""), str(arg.get("query") or "").lower().split()
+    with LOCK:
+        entry = SUBS["index"].get(aid)
+        reading, note, version = SUBS["reading"], SUBS["note"], SUBS["version"]
+    p = {"entry": entry, "reading": reading, "note": note, "version": version, "hits": [], "matches": 0}
+    data = load_submissions_file(aid) if entry else None
+    if data:
+        subs = [x for x in data["submissions"] if all(w in f"{x['name']} {x['number']} {x['grade']} {grader_text(x)}".lower() for w in words)]
+        subs.sort(key=lambda x: (x["name"].lower(), x["id"]))
+        p["matches"] = len(subs)
+        p["hits"] = [{"id": x["id"], "name": x["name"], "number": x["number"], "grade": x["grade"], "score": x["score"],
+                      "grader": grader_text(x), "comments": len(x["comments"]), "marks": len(x["marks"]),
+                      "late": x["late"], "missing": x["missing"], "excused": x["excused"]} for x in subs[:SUBS_HITS]]
+        p["points"], p["rubric"] = data.get("points"), (data.get("rubric") or {}).get("title") or ""
+    return p
+
+
+def submission_detail(arg):
+    """One student's submission on one assignment: grade, assessors, every rubric mark and comment."""
+    arg = arg if isinstance(arg, dict) else {}
+    data = load_submissions_file(str(arg.get("assignment_id") or ""))
+    found = next((x for x in (data or {}).get("submissions", []) if x["id"] == str(arg.get("id") or "")), None)
+    if found is None:
+        return None
+    crit = ((data.get("rubric") or {}).get("criteria")) or []             # the whole rubric, so unmarked criteria can be shown
+    return dict(found, criteria=[{"description": c.get("description"), "points": c.get("points")} for c in crit])
+
+
+def student_submissions(sid):
+    """A student's submissions across every assignment read so far (scans the stored files)."""
+    sid, out = str(sid), []
+    with LOCK:
+        index = dict(SUBS["index"])
+    for aid, entry in index.items():
+        if entry.get("skipped"):
+            continue
+        data = load_submissions_file(aid)
+        for x in (data or {}).get("submissions", []):
+            if x["user_id"] == sid:
+                out.append({"course_id": entry["course_id"], "course_name": entry["course_name"], "assignment_id": aid,
+                            "title": entry["title"], "grade": x["grade"], "score": x["score"], "grader": grader_text(x),
+                            "comments": len(x["comments"]), "marks": len(x["marks"]), "late": x["late"], "missing": x["missing"]})
+    out.sort(key=lambda r: (r["course_name"], r["title"]))
+    return out
+
+
+PASS_MARKS = {"ug": 40.0, "pg": 50.0}                 # undergraduate and postgraduate pass boundaries (percent)
+MIN_MARKER = 5                                       # a marker needs this many marks before they are compared
+DRIFT_PP = 5.0                                       # a marker's mean this far (percentage points) from the others' is flagged
+
+
+def box_stats(items):
+    """items: [(percent, id, name)]. Five-number summary with 1.5 x IQR whiskers, mean, sd and the outliers."""
+    items = sorted(items)
+    v = [x[0] for x in items]
+    if not v:
+        return None
+    q1, med, q3 = statistics.quantiles(v, n=4, method="inclusive") if len(v) > 1 else (v[0], v[0], v[0])
+    iqr = q3 - q1
+    inside = [x for x in v if q1 - 1.5 * iqr <= x <= q3 + 1.5 * iqr]
+    return {"n": len(v), "mean": statistics.fmean(v), "median": med, "q1": q1, "q3": q3, "min": v[0], "max": v[-1],
+            "sd": statistics.stdev(v) if len(v) > 1 else 0.0, "lo": min(inside), "hi": max(inside),
+            "outliers": [{"pct": x[0], "id": x[1], "name": x[2]} for x in items if not (q1 - 1.5 * iqr <= x[0] <= q3 + 1.5 * iqr)]}
+
+
+SAMPLE_FRACTION = 0.10                                # of each mark band, rounded up (at least one)
+SAMPLE_EDGES = [50.0, 60.0, 70.0]                     # bands run from the pass mark: UG 40-50, 50-60, 60-70, 70+; PG 50-60, 60-70, 70+
+NOTE_MAX = 2000
+
+
+def load_review(aid):
+    try:
+        d = json.loads((MOD_DIR / f"{aid}.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def mark_bands(boundary):
+    edges = [boundary] + [e for e in SAMPLE_EDGES if e > boundary] + [None]
+    return [(lo, hi, f"{lo:g}\u2013{hi:g}" if hi is not None else f"{lo:g}+") for lo, hi in zip(edges, edges[1:])]
+
+
+def save_review_note(arg):
+    """Tick or write a note against one submission in the moderation sample. Stored locally; nothing goes to Canvas."""
+    arg = arg if isinstance(arg, dict) else {}
+    aid, sid = str(arg.get("assignment_id") or ""), str(arg.get("id") or "")
+    if not (aid.isdigit() and sid.isdigit()):
+        return None
+    data = load_submissions_file(aid)
+    if not any(x["id"] == sid for x in (data or {}).get("submissions", [])):
+        return None
+    d = load_review(aid)
+    r = d.setdefault("review", {}).setdefault(sid, {"checked": False, "notes": ""})
+    if "checked" in arg:
+        r["checked"] = bool(arg["checked"])
+    if "notes" in arg:
+        r["notes"] = str(arg["notes"])[:NOTE_MAX]
+    write_json(MOD_DIR / f"{aid}.json", d)
+    return True
+
+
+def redraw_sample(arg):
+    arg = arg if isinstance(arg, dict) else {}
+    aid, level = str(arg.get("assignment_id") or ""), arg.get("level")
+    if not aid.isdigit() or level not in PASS_MARKS:
+        return None
+    d = load_review(aid)
+    d.setdefault("samples", {}).pop(level, None)
+    write_json(MOD_DIR / f"{aid}.json", d)
+    return True
+
+
+def moderation_sample(aid, level, rows, boundary, subs):
+    """All fails plus 10% of each mark band (rounded up). The draw is kept, so it does not change when the report is reopened."""
+    rev = load_review(aid)
+    bands = mark_bands(boundary)
+    by = {}
+    for r in rows:
+        by[r[1]] = r
+    kept = (rev.get("samples") or {}).get(level)
+    if kept is None:
+        rng, kept = random.Random(f"{aid}-{level}-{time.time()}"), []
+        for lo, hi, _ in bands:
+            pool = sorted(r[1] for r in rows if r[0] >= lo and (hi is None or r[0] < hi))
+            kept += rng.sample(pool, math.ceil(SAMPLE_FRACTION * len(pool))) if pool else []
+        rev.setdefault("samples", {})[level] = kept
+        write_json(MOD_DIR / f"{aid}.json", rev)
+    chosen = {i for i in kept if i in by}
+    fails = {r[1] for r in rows if r[0] < boundary}
+    marks = rev.get("review") or {}
+    out = []
+    for i in fails | chosen:
+        pct, _, name, who, x = by[i]
+        band = "Fail" if i in fails else next(b[2] for b in bands if pct >= b[0] and (b[1] is None or pct < b[1]))
+        m = marks.get(i) or {}
+        out.append({"id": i, "user_id": x["user_id"], "name": name, "number": x["number"], "pct": pct, "score": x["score"], "band": band,
+                    "marker": who, "checked": bool(m.get("checked")), "notes": m.get("notes") or ""})
+    order = {"Fail": 0, **{b[2]: n + 1 for n, b in enumerate(bands)}}
+    out.sort(key=lambda r: (order[r["band"]], r["pct"], r["name"]))
+    return {"fraction": SAMPLE_FRACTION, "rows": out, "checked": sum(1 for r in out if r["checked"]),
+            "bands": [{"label": "Fail (below %g)" % boundary, "n": len(fails), "picked": len(fails)}] +
+                     [{"label": b[2], "n": sum(1 for r in rows if r[0] >= b[0] and (b[1] is None or r[0] < b[1])),
+                       "picked": sum(1 for r in out if r["band"] == b[2])} for b in bands]}
+
+
+def moderation_report(arg):
+    """For one read assignment: mark statistics, fails against the UG or PG boundary, submissions still to be marked,
+    incomplete rubrics and a comparison of markers. Marks are score / points possible, as a percentage."""
+    arg = arg if isinstance(arg, dict) else {}
+    aid = str(arg.get("assignment_id") or "")
+    data = load_submissions_file(aid)
+    if not data:
+        return None
+    level = "pg" if arg.get("level") == "pg" else "ug"
+    boundary = PASS_MARKS[level]
+    points = data.get("points") or 0
+    criteria = len(((data.get("rubric") or {}).get("criteria")) or [])
+    subs = data["submissions"]
+    rows = []                                         # graded: (percent, id, name, marker, submission)
+    for x in subs:
+        if x["score"] is None or x["excused"] or not points:
+            continue
+        rows.append((100.0 * x["score"] / points, x["id"], x["name"], (x["assessors"] or ["Marker not recorded"])[0], x))
+    overall = box_stats([r[:3] for r in rows])
+    fails = [r for r in rows if r[0] < boundary]
+    out = {"title": data["title"], "course_name": data["course_name"], "points": points, "level": level, "boundary": boundary,
+           "submissions": len(subs), "graded": len(rows), "stats": overall, "fails": len(fails),
+           "fail_pct": 100.0 * len(fails) / len(rows) if rows else 0.0,
+           "no_points": not points}
+    waiting = [x for x in subs if x["score"] is None and x["grade"] is None and not x["excused"] and x["submitted_at"]]
+    out["outstanding"] = {"n": len(waiting), "late": sum(1 for x in waiting if x["late"]),
+                          "list": [{"id": x["id"], "name": x["name"], "number": x["number"], "submitted": x["submitted_at"]}
+                                   for x in sorted(waiting, key=lambda x: x["submitted_at"])[:100]]}
+    problems = []
+    if criteria:
+        for x in subs:
+            if x["score"] is None or x["excused"]:
+                continue
+            by = {}
+            for m in x["marks"]:
+                by.setdefault(m["assessor"], {})[m["criterion"]] = m["points"]
+            if not by:
+                problems.append((x, "no rubric completed", (x["assessors"] or [""])[0]))
+                continue
+            for who, got in by.items():
+                done = sum(1 for p in got.values() if p is not None)
+                if done < criteria:
+                    problems.append((x, f"{done} of {criteria} criteria scored", who))
+    out["rubric"] = {"criteria": criteria, "n": len(problems),
+                     "list": [{"id": x["id"], "name": x["name"], "number": x["number"], "grade": x["grade"], "marker": who, "problem": why}
+                              for x, why, who in problems[:100]]}
+    groups = {}
+    for r in rows:
+        groups.setdefault(r[3], []).append(r[:3])
+    markers = []
+    for who, items in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        b = box_stats(items)
+        rest = [r[0] for r in rows if r[3] != who]
+        b["name"] = who
+        b["fails"] = sum(1 for i in items if i[0] < boundary)
+        b["drift"] = (b["mean"] - statistics.fmean(rest)) if rest else None
+        b["flag"] = bool(b["drift"] is not None and b["n"] >= MIN_MARKER and len(rest) >= MIN_MARKER and abs(b["drift"]) >= DRIFT_PP)
+        markers.append(b)
+    out["markers"] = markers
+    out["sample"] = moderation_sample(aid, level, rows, boundary, subs)
+    return out
+
+
+SUBS_COLUMNS = ["course_id", "course_name", "assignment_id", "assignment_title", "student_name", "student_number", "user_id",
+                "attempt", "state", "grade", "score", "graded_at", "submitted_at", "late", "missing", "excused",
+                "grader", "rubric", "comments"]
+MARKS_COLUMNS = ["course_id", "course_name", "assignment_id", "assignment_title", "student_name", "student_number", "user_id",
+                 "grade", "assessor", "assessment_score", "criterion", "criterion_points", "points", "rating", "comment"]
+
+
+def submissions_csv(arg):
+    """CSV text for one assignment (or every one read): kind 'summary' (a row per submission) or 'marks' (a row per rubric criterion)."""
+    arg = arg if isinstance(arg, dict) else {}
+    kind = "marks" if arg.get("kind") == "marks" else "summary"
+    aid = str(arg.get("assignment_id") or "")
+    with LOCK:
+        ids = [aid] if aid else [k for k, v in SUBS["index"].items() if not v.get("skipped")]
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(MARKS_COLUMNS if kind == "marks" else SUBS_COLUMNS)
+    rows = 0
+    for a in ids:
+        data = load_submissions_file(a)
+        for x in (data or {}).get("submissions", []):
+            head = [data["course_id"], data["course_name"], a, data["title"], x["name"], x["number"], x["user_id"]]
+            if kind == "marks":
+                for m in x["marks"]:
+                    w.writerow(head + [x["grade"], m["assessor"], m["assessment_score"], m["criterion"], m["criterion_points"],
+                                       m["points"], m["rating"], m["comment"]])
+                    rows += 1
+            else:
+                rubric = " | ".join(f"{m['criterion']}: {m['points']}/{m['criterion_points']}" + (f" ({m['rating']})" if m["rating"] else "")
+                                    + (f" - {m['comment']}" if m["comment"] else "") for m in x["marks"])
+                comments = " | ".join(f"{c['author']}: {c['text']}" for c in x["comments"])
+                w.writerow(head + [x["attempt"], x["state"], x["grade"], x["score"], x["graded_at"], x["submitted_at"],
+                                   x["late"], x["missing"], x["excused"], grader_text(x), rubric, comments])
+                rows += 1
+    return out.getvalue() if rows else None
+
+
 def plan_steps(arg):
     """The ticked steps of a sync, in the order they run. The sweep reads every course's assignment list anyway,
     so ticking both Assignments and Extensions reads those pages once."""
@@ -1053,6 +1553,8 @@ def plan_steps(arg):
     keys = [k for k, _ in SYNC_STEPS if k in want]
     if "extensions" in keys and "assignments" in keys:
         keys.remove("assignments")
+    if "submissions" in keys and "extensions" not in keys and "assignments" not in keys:
+        keys.insert(keys.index("submissions"), "assignments")      # submissions are read for the assignments on that list
     return keys
 
 
@@ -1068,6 +1570,7 @@ def run_sync(rd):
              "admin": lambda: (_flag(COURSES, finding=True), find_admin_courses(rd)),
              "assignments": lambda: (_flag(ASSIGN, reading=True), read_assignments(rd)),
              "extensions": lambda: sweep(rd),
+             "submissions": lambda: (_flag(SUBS, reading=True), read_submissions(rd)),
              "students": lambda: (_flag(STUDENTS, reading=True), read_students(rd))}
     t0 = time.time()
     try:
@@ -1158,10 +1661,12 @@ def install_panel(ctx, base):
                 finding, note = COURSES["finding"], COURSES["note"]
                 reading, snote, sv = STUDENTS["reading"], STUDENTS["note"], STUDENTS["version"]
                 areading, anote, av = ASSIGN["reading"], ASSIGN["note"], ASSIGN["version"]
+                subr, subn, subv = SUBS["reading"], SUBS["note"], SUBS["version"]
                 prog = progress_snapshot()
             return {"lines": lines, "next": nxt, "busy": BUSY.is_set(), "csv": RESULTS.exists(),
                     "cv": cv, "refreshing": refreshing, "finding": finding, "note": note,
-                    "reading": reading, "snote": snote, "sv": sv, "areading": areading, "anote": anote, "av": av, "progress": prog}
+                    "reading": reading, "snote": snote, "sv": sv, "areading": areading, "anote": anote, "av": av,
+                    "subr": subr, "subn": subn, "subv": subv, "progress": prog}
         if op in ("courses", "refresh"):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
@@ -1175,7 +1680,7 @@ def install_panel(ctx, base):
             return student_detail(arg)
         if op == "students_read":
             with LOCK:
-                start = not STUDENTS["reading"] and not ASSIGN["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                start = not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
                 if start:
                     STUDENTS["reading"] = True
             if start:
@@ -1186,7 +1691,7 @@ def install_panel(ctx, base):
         if op == "sync":
             keys = plan_steps(arg)
             with LOCK:
-                free = not STUDENTS["reading"] and not ASSIGN["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                free = not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
                 if keys and free:
                     SYNC.update(keys=keys, step=0)
             if not keys:
@@ -1196,11 +1701,39 @@ def install_panel(ctx, base):
             else:
                 CMDS.put(("sync", source["page"]))
             return None
+        if op == "submissions":
+            return submissions_payload(arg)
+        if op == "moderation":
+            return moderation_report(arg)
+        if op == "submission":
+            return submission_detail(arg)
+        if op == "moderation_note":
+            return save_review_note(arg)
+        if op == "moderation_redraw":
+            return redraw_sample(arg)
+        if op == "student_subs":
+            return student_submissions(arg)
+        if op == "submissions_csv":
+            return submissions_csv(arg)
+        if op == "submissions_read":
+            ids = (str(arg.get("course_id") or ""), str(arg.get("assignment_id") or "")) if isinstance(arg, dict) else ("", "")
+            if not all(x.isdigit() for x in ids):
+                return None
+            with LOCK:
+                free = not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if free:
+                    SUBS["reading"] = True
+                    ONE.update(course=ids[0], assignment=ids[1])
+            if free:
+                CMDS.put(("submission_one", source["page"]))
+            else:
+                log("Busy: wait for the current task or press Stop.")
+            return submissions_payload(arg)
         if op == "assignments":
             return assignments_payload(arg if isinstance(arg, str) else "")
         if op == "assignments_read":
             with LOCK:
-                start = not STUDENTS["reading"] and not ASSIGN["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                start = not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
                 if start:
                     ASSIGN["reading"] = True
             if start:
@@ -1245,7 +1778,15 @@ RESTART = 75
 CHROME_FLAGS = []        # extra Chrome flags (tests add --headless=new)
 CHROME_PATHS = (r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                 r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
-                r"%LocalAppData%\Google\Chrome\Application\chrome.exe")
+                r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
+                "/opt/google/chrome/chrome")
+CHROME_NAMES = ("chrome", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge")   # Linux and macOS
+
+
+def find_chrome():
+    """Path of an installed Chrome-family browser, or None."""
+    exe = next((p for p in map(os.path.expandvars, CHROME_PATHS) if os.path.exists(p)), None)
+    return exe or next(filter(None, map(shutil.which, CHROME_NAMES)), None)
 
 
 def parse_args(argv):
@@ -1270,14 +1811,14 @@ def cdp_up():
 
 
 def start_dev_chrome(base):
-    exe = next((p for p in map(os.path.expandvars, CHROME_PATHS) if os.path.exists(p)), None)
-    exe = exe or shutil.which("chrome")
+    exe = find_chrome()
     if not exe:
         raise RuntimeError("Chrome not found.")
-    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    detach = ({"creationflags": getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+              if os.name == "nt" else {"start_new_session": True})
     subprocess.Popen([exe, f"--remote-debugging-port={DEV_PORT}", f"--user-data-dir={PROFILE}",
                       "--no-first-run", "--no-default-browser-check", *CHROME_FLAGS, base],
-                     creationflags=flags, close_fds=True,
+                     **detach, close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(60):
         if cdp_up():
@@ -1310,6 +1851,10 @@ def supervise():
 
 
 def main():
+    if sys.stdout is None or sys.stderr is None:     # started from the icon, with no console: keep what it says in a file
+        DATA.mkdir(exist_ok=True)
+        f = open(DATA / "lighthouse.log", "w", encoding="utf-8", buffering=1)
+        sys.stdout, sys.stderr = sys.stdout or f, sys.stderr or f
     parsed = parse_args(sys.argv[1:])
     if not parsed:
         sys.exit(__doc__)
@@ -1324,6 +1869,7 @@ def main():
     load_scope()
     load_students()
     load_assignments()
+    load_submissions_index()
     if dev:    # lets a local test script talk to the sidebar's binding; dev mode already opens the debug port
         (DATA / "dev_token").write_text(TOKEN, encoding="utf-8")
     with sync_playwright() as p:
@@ -1336,10 +1882,20 @@ def main():
                 "and audit.py restarts itself when it changes.")
         else:
             opts = dict(user_data_dir=str(PROFILE), headless=False, no_viewport=True)
+            ctx = None
             try:
                 ctx = p.chromium.launch_persistent_context(channel="chrome", **opts)
-            except Exception as e:  # no installed Chrome: fall back to Playwright's Chromium
-                log(f"Could not start installed Chrome ({e}); using bundled Chromium.")
+            except Exception as e:
+                exe = find_chrome()       # Chromium or Edge from the system (Linux), or Chrome somewhere unusual
+                if exe:
+                    try:
+                        ctx = p.chromium.launch_persistent_context(executable_path=exe, **opts)
+                    except Exception as e2:
+                        log(f"Could not start {exe} ({e2}).")
+                else:
+                    log(f"Could not start installed Chrome ({e}).")
+            if ctx is None:   # last resort: Playwright's own Chromium (needs `playwright install chromium`)
+                log("Using Playwright's bundled Chromium.")
                 ctx = p.chromium.launch_persistent_context(**opts)
         install_panel(ctx, base)
         if not dev or not any(urlparse(pg.url).netloc == host for pg in ctx.pages):
@@ -1371,7 +1927,7 @@ def main():
                 try:
                     {"probe": probe, "run": sweep, "courses": refresh_courses,
                      "admin": find_admin_courses, "students": read_students, "assignments": read_assignments,
-                     "sync": run_sync}[cmd](Reader(tab, base))
+                     "sync": run_sync, "submission_one": read_one_submissions}[cmd](Reader(tab, base))
                 except Exception as e:
                     log(f"Error: {e}")
                 finally:
