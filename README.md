@@ -190,9 +190,11 @@ codes, never student names.
 - **Remove Lighthouse completely:** do the step above, then delete the `lighthouse` folder. This also deletes
   your `data` folder, so copy anything you want to keep first.
 - **Log Lighthouse out of Canvas:** close its window and delete the `data/profile` folder.
-- **Change the Canvas site** (or skip the question): run the installer again with `--url`, for example
-  `python\python.exe install.py --url https://canvas.example.ac.uk` (Linux: `python3 install.py --url ...`).
-  The shortcuts are replaced with ones for the new address.
+- **Change the Canvas site:** click the gear (⚙) at the top of the panel, type the new address under **Canvas site** and press **Switch site**.
+  Lighthouse restarts on that site. Each site's data is kept separately, so nothing is mixed up. The address shown under
+  LIGHTHOUSE in the panel is always the site in use. (You can also run the installer again with `--url`.)
+- **Forget everything:** the same Settings page has a **Forget everything** button. It deletes all the courses, students, grades and
+  notes Lighthouse has stored, for every site, and keeps your Canvas address and login.
 
 ---
 

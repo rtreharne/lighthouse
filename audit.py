@@ -50,6 +50,10 @@ ASSETS = Path(__file__).parent / "assets"
 DEV_PORT = 9222          # --dev only: Chrome's debugging port, on 127.0.0.1
 DATA = Path(__file__).parent / "data"
 PROFILE = DATA / "profile"
+SETTINGS_FILE = DATA / "settings.json"                # the Canvas address chosen in Settings; kept by Forget everything
+SITE_FILE = DATA / "site.txt"                         # which Canvas site the files at the top of data/ belong to
+SITES = DATA / "sites"                                # the files of the other sites, put away here while this one is in use
+KEEP = {"profile", "sites", "settings.json", "site.txt", "dev_token", "lighthouse.log"}     # never moved or forgotten as site data
 RESULTS = DATA / "results.csv"
 COLUMNS = ["course_id", "course_name", "assignment_id", "assignment_title", "override_id", "shared_with",
            "student_canvas_id", "student_name",
@@ -1758,6 +1762,29 @@ def install_panel(ctx, base):
                 CMDS.put((op, source["page"]))
         elif op == "stop":
             STOP.set()
+        elif op == "settings":
+            return {"url": base, "host": host, "from_args": urlparse(ARGS_BASE[0]).netloc if ARGS_BASE else host}
+        elif op in ("set_url", "forget"):
+            with LOCK:
+                busy = (STUDENTS["reading"] or ASSIGN["reading"] or SUBS["reading"] or COURSES["finding"] or COURSES["refreshing"] or BUSY.is_set())
+            if busy:
+                return {"error": "Busy: wait for the current task or press Stop on the Sync tab first."}
+            if op == "set_url":
+                new = clean_canvas_url((arg or {}).get("url") if isinstance(arg, dict) else None)
+                if not new:
+                    return {"error": "That is not a web address. It should look like https://canvas.example.ac.uk"}
+                if new == base:
+                    return {"error": "Lighthouse is already using " + new}
+                save_settings(dict(load_settings(), url=new))
+                log(f"Canvas address changed to {new}. Restarting...")
+                CMDS.put(("relaunch", source["page"]))
+                return {"ok": True, "url": new}
+            if arg != "forget everything":
+                return {"error": "Not confirmed."}
+            n = forget_everything()
+            log(f"Forgot everything ({n} items). Restarting...")
+            CMDS.put(("relaunch", source["page"]))
+            return {"ok": True}
         elif op == "clear":
             RESULTS.unlink(missing_ok=True)
             log("Results cleared.")
@@ -1769,12 +1796,100 @@ def install_panel(ctx, base):
     swap_panel(ctx, host)
 
 
+# ---- which Canvas site (owner's request, 2026-12-19) ---------------------------------------------------------
+# The address can be changed in Settings, so a test copy of Canvas (for example liverpool.beta.instructure.com)
+# can be used without any risk to the live site. Each site's data is kept apart: the files at the top of data/
+# belong to the site named in data/site.txt, and the others wait in data/sites/<host>/.
+def clean_canvas_url(text):
+    """'canvas.example.ac.uk', 'https://Canvas.Example.ac.uk/courses/5' -> 'https://canvas.example.ac.uk'; None if not an https address."""
+    text = (text or "").strip().strip("\"'") if isinstance(text, str) else ""
+    if not text:
+        return None
+    if "://" not in text:
+        text = "https://" + text
+    u = urlparse(text)
+    if u.scheme != "https" or not u.hostname or "." not in u.hostname or re.search(r"[\s/\\@]", u.netloc):
+        return None
+    return "https://" + u.netloc.lower()
+
+
+def load_settings():
+    try:
+        d = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(d):
+    write_json(SETTINGS_FILE, d)
+
+
+def site_dir(host):
+    return SITES / re.sub(r"[^a-z0-9.-]", "_", host.lower())
+
+
+def switch_site(host, assumed):
+    """Before anything is loaded: if the files in data/ belong to another site, put them away and bring back this site's.
+    Files from before sites were tracked are taken to belong to `assumed` (the address the program was started with)."""
+    DATA.mkdir(exist_ok=True)
+    mine = [p for p in DATA.iterdir() if p.name not in KEEP]
+    try:
+        current = SITE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        current = ""
+    current = current or (assumed if mine else host)
+    if current != host:
+        away = site_dir(current)
+        for p in mine:
+            away.mkdir(parents=True, exist_ok=True)
+            target = away / p.name
+            if target.exists():                         # should not happen; never overwrite
+                target = away / (p.name + ".older")
+            shutil.move(str(p), str(target))
+        back = site_dir(host)
+        if back.is_dir():
+            for p in list(back.iterdir()):
+                shutil.move(str(p), str(DATA / p.name))
+            back.rmdir()
+        log(f"Canvas site is now {host}; the data of {current} is kept apart.")
+    SITE_FILE.write_text(host, encoding="utf-8")
+
+
+def forget_everything():
+    """Delete everything Lighthouse has learned, for every site: courses, students, grades, notes, results, logs of work.
+    Kept: your Canvas address (Settings), the browser profile (your Canvas login) and the running log."""
+    n = 0
+    for p in list(DATA.iterdir()):
+        if p.name in KEEP and p.name != "sites":
+            continue
+        if p.is_dir():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+        n += 1
+    return n
+
+
+def base_after_restart():
+    return clean_canvas_url(load_settings().get("url")) or ARGS_BASE[0]
+
+
+def relaunch(base):
+    """Start this program again on `base` (after the old one has closed its browser window)."""
+    detach = ({"creationflags": getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+              if os.name == "nt" else {"start_new_session": True})
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), base], cwd=str(Path(__file__).resolve().parent), close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)
+
+
 # ---- development mode (--dev) --------------------------------------------------
 # Chrome runs as its own program with the audit profile, so restarting this program
 # leaves the window and its Canvas login alone. Chrome then listens for this program
 # on 127.0.0.1:DEV_PORT: any program on this computer could use that port to drive the
 # browser (and your Canvas session). That is why it is only ever on with --dev.
 RESTART = 75
+ARGS_BASE = []           # the address the program was started with (Settings may override it)
 CHROME_FLAGS = []        # extra Chrome flags (tests add --headless=new)
 CHROME_PATHS = (r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
                 r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
@@ -1861,7 +1976,10 @@ def main():
     base, dev = parsed
     if dev and not os.environ.get("AUDIT_CHILD"):
         sys.exit(supervise())
+    ARGS_BASE.append(base)
+    base = clean_canvas_url(load_settings().get("url")) or base          # an address chosen in Settings wins over the one on the command line
     host = urlparse(base).netloc
+    switch_site(host, urlparse(ARGS_BASE[0]).netloc)
     from playwright.sync_api import sync_playwright
 
     PROFILE.mkdir(parents=True, exist_ok=True)
@@ -1872,6 +1990,7 @@ def main():
     load_submissions_index()
     if dev:    # lets a local test script talk to the sidebar's binding; dev mode already opens the debug port
         (DATA / "dev_token").write_text(TOKEN, encoding="utf-8")
+    again = False
     with sync_playwright() as p:
         if dev:
             if not cdp_up():
@@ -1903,7 +2022,7 @@ def main():
         log("Log in to Canvas in the browser window; the Lighthouse sidebar appears on Canvas pages.")
 
         front = lambda: [PANEL_FILE, *sorted(ASSETS.glob("*"))]
-        seen_front, seen_back, ticks = stamps(front()), stamps([Path(__file__)]), 0
+        seen_front, seen_back, ticks, again = stamps(front()), stamps([Path(__file__)]), 0, False
         try:
             while True:
                 try:
@@ -1922,6 +2041,9 @@ def main():
                         if stamps([Path(__file__)]) != seen_back:
                             sys.exit(RESTART)
                     continue
+                if cmd == "relaunch":
+                    again = True
+                    break
                 STOP.clear()
                 BUSY.set()
                 try:
@@ -1934,6 +2056,16 @@ def main():
                     BUSY.clear()
         except Exception:
             log("Browser window closed. Exiting.")
+        if again and not dev:
+            try:
+                ctx.close()
+            except Exception:
+                pass
+    if again:
+        if dev:
+            sys.exit(RESTART)             # the supervisor starts it again, reading the new address; Chrome stays open
+        time.sleep(1.5)                   # let Chrome let go of its profile folder
+        relaunch(base_after_restart())
 
 
 if __name__ == "__main__":

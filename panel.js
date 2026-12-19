@@ -86,9 +86,14 @@
     .fill { height: 2px; width: 0; background: #1a1a1a; transition: width .6s ease; }
     .prog .sb { margin: 0; font: 400 12px/1.4 ${SANS}; font-variant-numeric: tabular-nums; }
     .tools { display: flex; align-items: baseline; gap: 16px; }
-    .fullb { font-size: 17px; line-height: 1; cursor: pointer; }
-    .fullb:hover { color: #1a1a1a; }
-    .closed .fullb { display: none; }
+    .fullb, .gearb { font-size: 17px; line-height: 1; cursor: pointer; }
+    .fullb:hover, .gearb:hover, .gearb.on { color: #1a1a1a; }
+    .closed .fullb, .closed .gearb, .closed .site { display: none; }
+    .brand { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+    .site { font: 400 11.5px/1 ${SANS}; color: #8a8a8a; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .setcard { margin: 0 0 8px; }
+    .sure { margin: 10px 0 0; padding: 12px 14px; border-left: 2px solid #1a1a1a; background: #f6f6f6; font: 400 13.5px/1.5 ${SANS}; }
+    .sure p { margin: 0 0 10px; }
     .full { width: 100vw; border-left: 0; }
     .full .find, .full .work { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
     .full .find .list { margin: 0 -28px; }
@@ -202,7 +207,12 @@
     const fullB = el('span', '\u2922', [], 'fullb');          // expand to the whole window / back
     fullB.setAttribute('role', 'button');
     fullB.onclick = (e) => { e.stopPropagation(); setFull(!full); };
-    const bar = el('div', '', [mark, el('span', '', [fullB, arrow], 'tools')], 'bar');
+    const gearB = el('span', '\u2699', [], 'gearb');           // settings
+    gearB.setAttribute('role', 'button'); gearB.title = 'Settings'; gearB.setAttribute('aria-label', 'Settings');
+    gearB.onclick = (e) => { e.stopPropagation(); setView(view === 'settings' ? 'find' : 'settings'); };
+    const site = el('span', HOST, [], 'site');                 // which Canvas site this is, always in view
+    site.title = 'The Canvas site Lighthouse is using';
+    const bar = el('div', '', [el('span', '', [mark, site], 'brand'), el('span', '', [gearB, fullB, arrow], 'tools')], 'bar');
 
     // landing view
     const sketch = el('canvas', '', [], 'sketch');
@@ -325,6 +335,46 @@
       el('p', 'Admin', [], 'eyebrow'),
       el('p', 'Courses you administer but are not enrolled on.', [], 'hint'),
       adminLine, asearch, alab, alist], 'find');
+
+    // settings view: which Canvas site, and forget everything
+    const callS = (op, arg) => window.__audit(TOKEN, op, arg).catch(() => null);
+    const sure = (text, yes, onYes) => {                       // an inline "are you sure" with Yes and Cancel
+      const b = el('div', '', [], 'sure'); b.hidden = true;
+      const msg = el('p', text), yesB = btn(yes, async () => { yesB.disabled = true; await onYes(); }, 'btn small'), noB = btn('Cancel', () => { b.hidden = true; }, 'lnk');
+      b.append(msg, yesB, noB);
+      return {box: b, show: (t) => { if (t) msg.textContent = t; yesB.disabled = false; b.hidden = false; }, hide: () => { b.hidden = true; }, msg};
+    };
+    const urlBox = el('input', '', [], 'limitbox');
+    urlBox.type = 'text'; urlBox.spellcheck = false; urlBox.autocomplete = 'off'; urlBox.value = 'https://' + HOST;
+    urlBox.setAttribute('aria-label', 'Canvas address');
+    ['keydown', 'keyup', 'keypress'].forEach(k => urlBox.addEventListener(k, (ev) => ev.stopPropagation()));
+    const urlMsg = el('p', '', [], 'hint');
+    const switchAsk = sure('', 'Yes, switch', async () => {
+      const r = await callS('set_url', {url: urlBox.value});
+      if (r && r.ok) { switchAsk.msg.textContent = 'Switching to ' + r.url + '. Lighthouse is restarting; this window reopens there in a few seconds.'; return; }
+      switchAsk.hide(); urlMsg.textContent = (r && r.error) || 'Could not switch.';
+    });
+    const switchB = btn('Switch site', () => {
+      urlMsg.textContent = '';
+      const t = urlBox.value.trim().replace(/\/+$/, '').toLowerCase();
+      if (t === ('https://' + HOST).toLowerCase() || t === HOST.toLowerCase()) { urlMsg.textContent = 'Lighthouse is already using ' + HOST + '.'; return; }
+      switchAsk.show('Switch to ' + urlBox.value.trim() + '? Lighthouse restarts. The data it has for each Canvas site is kept apart, so nothing is mixed up and nothing is lost.');
+    }, 'btn small');
+    const forgetAsk = sure('This deletes everything Lighthouse has learned on this computer, for every Canvas site: courses, students, grades, rubric marks, moderation samples, ticks and notes. It keeps your Canvas address and your Canvas login. It cannot be undone.', 'Yes, forget everything', async () => {
+      const r = await callS('forget', 'forget everything');
+      if (r && r.ok) { forgetAsk.msg.textContent = 'Forgotten. Lighthouse is restarting; this window reopens in a few seconds.'; return; }
+      forgetAsk.hide(); forgetMsg.textContent = (r && r.error) || 'Could not forget.';
+    });
+    const forgetMsg = el('p', '', [], 'hint');
+    const forgetB = btn('Forget everything\u2026', () => { forgetMsg.textContent = ''; forgetAsk.show(); }, 'btn small');
+    const settingsView = el('div', '', [
+      el('p', 'Settings', [], 'eyebrow'),
+      el('p', 'Canvas site', [], 'alab'),
+      el('p', 'Lighthouse works only on the Canvas site below. Use a test or beta copy of Canvas while you try things out.', [], 'hint'),
+      urlBox, el('p', '', [switchB], 'row'), urlMsg, switchAsk.box,
+      el('p', 'Forget everything', [], 'alab'),
+      el('p', 'Wipe what Lighthouse has stored on this computer.', [], 'hint'),
+      el('p', '', [forgetB], 'row'), forgetMsg, forgetAsk.box], 'find');
 
     // students view: type a name or 9-digit number; pick one to see their courses and extensions
     const ssearch = el('input', '', [], 'search');
@@ -920,7 +970,7 @@
     };
     const nav = el('div', '', [navFind, navStudents, navAssign, navAdmin, navWork], 'nav');
 
-    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, work], 'box');
+    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, settingsView, work], 'box');
     root.appendChild(box);
 
     let full = sessionStorage.getItem('audit_full') === '1';
@@ -938,6 +988,8 @@
       landing.hidden = !(open && v === 'landing');
       find.hidden = !(open && v === 'find');
       adminView.hidden = !(open && v === 'admin');
+      settingsView.hidden = !(open && v === 'settings');
+      gearB.classList.toggle('on', v === 'settings');
       studentsView.hidden = !(open && v === 'students');
       assignView.hidden = !(open && v === 'assignments');
       work.hidden = !(open && v === 'work');

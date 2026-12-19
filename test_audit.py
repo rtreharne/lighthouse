@@ -421,6 +421,42 @@ class Tests(unittest.TestCase):
         finally:
             os.environ.pop("XDG_DATA_HOME", None) if old is None else os.environ.update(XDG_DATA_HOME=old)
 
+    def test_canvas_site_switch_and_forget(self):
+        import tempfile
+        c = audit.clean_canvas_url
+        self.assertEqual(c("https://liverpool.beta.instructure.com/"), "https://liverpool.beta.instructure.com")
+        self.assertEqual(c(" Canvas.Example.ac.uk/courses/5 "), "https://canvas.example.ac.uk")
+        for bad in ("", None, "http://x.ac.uk", "nonsense", "https://a b.com", "https://user@evil.com", 5):
+            self.assertIsNone(c(bad))
+        old = (audit.DATA, audit.SITE_FILE, audit.SITES, audit.SETTINGS_FILE)
+        try:
+            d = Path(tempfile.mkdtemp())
+            audit.DATA, audit.SITE_FILE, audit.SITES, audit.SETTINGS_FILE = d, d / "site.txt", d / "sites", d / "settings.json"
+            (d / "profile").mkdir(); (d / "profile" / "login").write_text("keep")
+            (d / "courses.json").write_text("live courses"); (d / "submissions").mkdir(); (d / "submissions" / "1.json").write_text("live subs")
+            # files from before sites were tracked belong to the address the program was started with
+            audit.switch_site("canvas.live.ac.uk", "canvas.live.ac.uk")
+            self.assertEqual((d / "site.txt").read_text(), "canvas.live.ac.uk")
+            self.assertTrue((d / "courses.json").exists())
+            # another site: the live files are put away, and the profile stays
+            audit.switch_site("liverpool.beta.instructure.com", "canvas.live.ac.uk")
+            self.assertFalse((d / "courses.json").exists() or (d / "submissions").exists())
+            self.assertEqual((d / "sites" / "canvas.live.ac.uk" / "courses.json").read_text(), "live courses")
+            self.assertEqual((d / "profile" / "login").read_text(), "keep")
+            (d / "courses.json").write_text("beta courses")
+            # and back again: each site gets its own files back
+            audit.switch_site("canvas.live.ac.uk", "canvas.live.ac.uk")
+            self.assertEqual((d / "courses.json").read_text(), "live courses")
+            self.assertEqual((d / "submissions" / "1.json").read_text(), "live subs")
+            self.assertEqual((d / "sites" / "liverpool.beta.instructure.com" / "courses.json").read_text(), "beta courses")
+            # forget everything: all sites' data goes; the address, the login and the site marker stay
+            audit.save_settings({"url": "https://liverpool.beta.instructure.com"})
+            self.assertGreater(audit.forget_everything(), 0)
+            self.assertEqual(sorted(p.name for p in d.iterdir()), ["profile", "settings.json", "site.txt"])
+            self.assertEqual(audit.load_settings()["url"], "https://liverpool.beta.instructure.com")
+        finally:
+            audit.DATA, audit.SITE_FILE, audit.SITES, audit.SETTINGS_FILE = old
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),
