@@ -284,6 +284,8 @@ STUDENTS_FILE = DATA / "students.json"
 STUDENTS = {"courses": {}, "updated": 0, "version": 0, "reading": False, "note": "", "by_id": {}}
 ASSIGN_FILE = DATA / "assignments.json"              # every assignment with a deadline, per course (no student data)
 ASSIGN = {"courses": {}, "updated": 0, "version": 0, "reading": False, "note": ""}
+EXT_FILE = DATA / "extensions.json"                   # {"exempt": {assignment_id: true|false}}: the owner's own exemptions (local)
+DEFAULT_DAYS = 7                                      # the default extension, in days; changed in Admin (settings.json)
 ASSIGN_MAX_AGE = 24 * 3600                          # a course read within a day is not read again
 ASSIGN_HITS = 60
 SUBS_DIR = DATA / "submissions"                      # one JSON file per assignment (students, grades, rubric marks, comments)
@@ -1122,7 +1124,14 @@ def write_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    for attempt in range(8):                       # on Windows an antivirus or indexer can hold the new file for a moment
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.1 * (attempt + 1))
 
 
 def load_submissions_index():
@@ -1450,6 +1459,133 @@ def moderation_sample(aid, level, rows, boundary, subs):
                        "picked": sum(1 for r in out if r["band"] == b[2])} for b in bands]}
 
 
+# ---- extensions: who is entitled, which assignments are exempt, what a preview would add (read-only) ----------
+# Reverse-engineered from the extensions already in Canvas (owner's decision, 2026-12-19): a student named on an
+# override that closes an assignment later is entitled, for the number of days it moves the close date; an assignment
+# with no such override is exempt unless the owner includes it; deadlines already past are never touched. Nothing
+# here writes to Canvas.
+def default_days():
+    try:
+        d = int(load_settings().get("default_days", DEFAULT_DAYS))
+    except (TypeError, ValueError):
+        d = DEFAULT_DAYS
+    return d if 1 <= d <= 365 else DEFAULT_DAYS
+
+
+def set_default_days(arg):
+    try:
+        d = int((arg or {}).get("days")) if isinstance(arg, dict) else int(arg)
+    except (TypeError, ValueError):
+        return {"error": "Enter a whole number of days."}
+    if not 1 <= d <= 365:
+        return {"error": "Choose between 1 and 365 days."}
+    save_settings(dict(load_settings(), default_days=d))
+    return {"days": d}
+
+
+def load_exempt():
+    try:
+        d = json.loads(EXT_FILE.read_text(encoding="utf-8")).get("exempt") or {}
+        return {str(k): bool(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def set_exempt(arg):
+    """Mark an assignment exempt (True), included (False) or back to automatic (None)."""
+    arg = arg if isinstance(arg, dict) else {}
+    aid = str(arg.get("assignment_id") or "")
+    if not aid.isdigit():
+        return None
+    ex = load_exempt()
+    v = arg.get("exempt")
+    if v is None:
+        ex.pop(aid, None)
+    else:
+        ex[aid] = bool(v)
+    write_json(EXT_FILE, {"exempt": ex})
+    return {"exempt": ex.get(aid)}
+
+
+def extension_plan_from(rows, courses, enrolled, exempt, days, now):
+    """rows: results.csv rows; courses: {cid: {"name", "assignments": [{id, title, due, multi}]}}; enrolled: {cid: [{id, name, number}]};
+    exempt: manual choices {aid: bool}; now: 'YYYY-MM-DDTHH:MM' UTC. Returns the preview (see extensions_plan)."""
+    named, shifts, moved_due = {}, {}, 0                       # aid -> {student ids}; student id -> [days]
+    base_due = {}
+    for r in rows:
+        try:
+            lock_days = float(r.get("lock_days") or 0)
+        except ValueError:
+            lock_days = 0
+        if lock_days <= 0:
+            continue
+        sid, aid = str(r["student_canvas_id"]), str(r["assignment_id"])
+        named.setdefault(aid, set()).add(sid)
+        shifts.setdefault(sid, []).append(round(lock_days))
+        base_due.setdefault(aid, r.get("base_due") or "")
+        if str(r.get("due_days") or "0") not in ("0", "0.0", ""):
+            moved_due += 1
+    entitled = {}
+    for sid, ds in shifts.items():
+        top = max(set(ds), key=lambda d: (ds.count(d), d))        # the number of days they most often get
+        entitled[sid] = {"days": top, "n": len(ds)}
+    people = {}
+    for cid, lst in enrolled.items():
+        for p in lst:
+            people.setdefault(str(p["id"]), p)
+    out_rows, pending = [], {}
+    for cid, c in courses.items():
+        here = {str(p["id"]) for p in enrolled.get(cid, [])} & set(entitled)
+        for a in c["assignments"]:
+            aid, due = str(a["id"]), a.get("due") or base_due.get(str(a["id"]), "")
+            past = bool(due) and due[:16] < now
+            have = named.get(aid, set())
+            manual = exempt.get(aid)
+            if past:
+                state = "past"
+            elif manual is True:
+                state = "exempt (you)"
+            elif manual is False:
+                state = "included (you)"
+            else:
+                state = "included" if have else "exempt"
+            add = sorted(here - have) if state.startswith("included") else []
+            for sid in add:
+                pending.setdefault(sid, []).append(aid)
+            out_rows.append({"course_id": cid, "course": c["name"].split(" - ")[0], "id": aid, "title": a["title"], "due": due, "multi": bool(a.get("multi")),
+                             "state": state, "manual": manual, "named": len(have), "entitled_here": len(here), "new_override": state.startswith("included") and not have,
+                             "add": [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", "")} for sid in add[:60]],
+                             "add_n": len(add)})
+    order = {"included": 0, "included (you)": 0, "exempt": 1, "exempt (you)": 1, "past": 2}
+    out_rows.sort(key=lambda r: (order[r["state"]], -r["add_n"], r["course"], r["title"]))
+    students = [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", ""), "days": e["days"],
+                 "seen_on": e["n"], "enrolled_in": sum(1 for cid in courses if sid in {str(p["id"]) for p in enrolled.get(cid, [])}),
+                 "to_add": len(pending.get(sid, []))} for sid, e in entitled.items()]
+    students.sort(key=lambda s: (-s["to_add"], s["name"] or "~"))
+    state_n = {k: sum(1 for r in out_rows if r["state"] == k) for k in order}
+    return {"days": days, "entitled": len(entitled), "entitled_enrolled": sum(1 for s in students if s["enrolled_in"]), "students": students[:300],
+            "assignments": out_rows[:400], "assignments_n": len(out_rows), "states": state_n, "additions": sum(r["add_n"] for r in out_rows),
+            "new_overrides": sum(1 for r in out_rows if r["new_override"] and r["add_n"]), "moved_due": moved_due}
+
+
+def extension_plan(arg=None):
+    """The preview from what the last Sync read (extensions, assignments and students) for the courses inside the limit. Read-only."""
+    ids = {c["id"]: c for c in courses_payload()["list"]}
+    with LOCK:
+        asg = {cid: {"name": ids[cid]["name"], "assignments": list(v.get("assignments") or [])} for cid, v in ASSIGN["courses"].items() if cid in ids}
+        enrolled = {cid: list(v.get("students") or []) for cid, v in STUDENTS["courses"].items() if cid in ids}
+        a_up, s_up = ASSIGN["updated"], STUDENTS["updated"]
+    rows = []
+    if RESULTS.exists():
+        with RESULTS.open(newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r.get("course_id") in ids]
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+    plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now)
+    plan["read"] = {"extensions": RESULTS.stat().st_mtime if RESULTS.exists() else 0, "assignments": a_up, "students": s_up}
+    plan["courses"] = len(asg)
+    return plan
+
+
 def moderation_report(arg):
     """For one read assignment: mark statistics, fails against the UG or PG boundary, submissions still to be marked,
     incomplete rubrics and a comparison of markers. Marks are score / points possible, as a percentage."""
@@ -1711,6 +1847,12 @@ def install_panel(ctx, base):
             return moderation_report(arg)
         if op == "submission":
             return submission_detail(arg)
+        if op == "ext_plan":
+            return extension_plan(arg)
+        if op == "ext_exempt":
+            return set_exempt(arg)
+        if op == "ext_days":
+            return set_default_days(arg) if arg is not None else {"days": default_days()}
         if op == "moderation_note":
             return save_review_note(arg)
         if op == "moderation_redraw":

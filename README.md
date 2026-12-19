@@ -193,7 +193,7 @@ codes, never student names.
 - **Change the Canvas site:** click the gear (⚙) at the top of the panel, type the new address under **Canvas site** and press **Switch site**.
   Lighthouse restarts on that site. Each site's data is kept separately, so nothing is mixed up. The address shown under
   LIGHTHOUSE in the panel is always the site in use. (You can also run the installer again with `--url`.)
-- **Forget everything:** the same Settings page has a **Forget everything** button. It deletes all the courses, students, grades and
+- **Forget everything:** the same Settings page has a **Forget everything** button. It asks you to type `forget` before it will work. It deletes all the courses, students, grades and
   notes Lighthouse has stored, for every site, and keeps your Canvas address and login.
 
 ---

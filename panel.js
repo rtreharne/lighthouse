@@ -55,8 +55,8 @@
     .lnk:disabled { text-decoration: none; }
     pre { margin: 0; flex: 1; min-height: 0; overflow: auto; border-left: 2px solid #1a1a1a; padding: 4px 0 4px 12px;
           white-space: pre-wrap; font: 12px/1.5 ui-monospace, Consolas, monospace; color: #1a1a1a; }
-    .nav { display: flex; gap: 15px; padding: 10px 16px 0; }
-    .nav button { font: inherit; font-size: 15px; color: #8a8a8a; background: none; border: 0; border-radius: 0;
+    .nav { display: flex; gap: 11px; padding: 10px 14px 0; }
+    .nav button { font: inherit; font-size: 14px; color: #8a8a8a; background: none; border: 0; border-radius: 0;
                   border-bottom: 1px solid transparent; padding: 0 0 4px; cursor: pointer; }
     .nav button:hover, .nav button.on { color: #1a1a1a; }
     .nav button.on { border-bottom-color: #1a1a1a; }
@@ -91,7 +91,27 @@
     .closed .fullb, .closed .gearb, .closed .site { display: none; }
     .brand { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
     .site { font: 400 11.5px/1 ${SANS}; color: #8a8a8a; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .setcard { margin: 0 0 8px; }
+    .settings > .eyebrow { margin-bottom: 20px; }
+    .settings .alab { margin: 40px 0 10px; }
+    .settings .alab:first-of-type { margin-top: 8px; }
+    .settings .hint { margin: 0 0 18px; line-height: 1.55; }
+    .settings .hint:empty { display: none; }
+    .settings .limitbox { margin: 0 0 18px; padding: 11px 12px; }
+    .settings .row { margin: 0 0 14px; }
+    .settings .btn.small { margin-right: 0; }
+    .ext .xr { padding: 12px 0; border-bottom: 1px solid #e6e6e6; }
+    .ext .xr .nm { font: 500 14px/1.35 ${SANS}; overflow-wrap: anywhere; }
+    .ext .xr .sb { font: 400 12px/1.5 ${SANS}; color: #8a8a8a; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .ext .xr .acts { margin-top: 8px; }
+    .ext .xr .acts .lnk { margin-right: 16px; }
+    .ext .who { font: 400 12px/1.7 ${SANS}; color: #1a1a1a; margin-top: 8px; overflow-wrap: anywhere; }
+    .ext h3 { font: 400 11px/1 ${SANS}; letter-spacing: .22em; text-transform: uppercase; color: #8a8a8a; margin: 34px 0 6px; }
+    .settings .sumline { font: 400 13px/1.6 ${SANS}; margin: 6px 0 14px; }
+    .settings .daysrow { display: flex; gap: 12px; align-items: center; margin: 0 0 14px; }
+    .settings .daysrow input { width: 80px; margin: 0; }
+    .settings .sure { margin: 22px 0 0; padding: 18px 20px; }
+    .settings .sure p { margin: 0 0 18px; line-height: 1.55; }
+    .settings .sure .btn { margin-right: 18px; }
     .sure { margin: 10px 0 0; padding: 12px 14px; border-left: 2px solid #1a1a1a; background: #f6f6f6; font: 400 13.5px/1.5 ${SANS}; }
     .sure p { margin: 0 0 10px; }
     .full { width: 100vw; border-left: 0; }
@@ -338,11 +358,18 @@
 
     // settings view: which Canvas site, and forget everything
     const callS = (op, arg) => window.__audit(TOKEN, op, arg).catch(() => null);
-    const sure = (text, yes, onYes) => {                       // an inline "are you sure" with Yes and Cancel
+    const sure = (text, yes, onYes, word) => {                 // an inline "are you sure"; with `word`, that word must be typed first
       const b = el('div', '', [], 'sure'); b.hidden = true;
       const msg = el('p', text), yesB = btn(yes, async () => { yesB.disabled = true; await onYes(); }, 'btn small'), noB = btn('Cancel', () => { b.hidden = true; }, 'lnk');
-      b.append(msg, yesB, noB);
-      return {box: b, show: (t) => { if (t) msg.textContent = t; yesB.disabled = false; b.hidden = false; }, hide: () => { b.hidden = true; }, msg};
+      const typed = el('input', '', [], 'limitbox');
+      typed.type = 'text'; typed.autocomplete = 'off'; typed.spellcheck = false; typed.hidden = !word;
+      typed.placeholder = word ? 'Type ' + word + ' to confirm' : '';
+      typed.setAttribute('aria-label', word ? 'Type ' + word + ' to confirm' : 'Confirm');
+      ['keydown', 'keyup', 'keypress'].forEach(k => typed.addEventListener(k, (ev) => ev.stopPropagation()));
+      const ready = () => { yesB.disabled = !!word && typed.value.trim().toLowerCase() !== word; };
+      typed.addEventListener('input', ready);
+      b.append(msg, typed, yesB, noB);
+      return {box: b, show: (t) => { if (t) msg.textContent = t; typed.value = ''; ready(); b.hidden = false; }, hide: () => { b.hidden = true; }, msg};
     };
     const urlBox = el('input', '', [], 'limitbox');
     urlBox.type = 'text'; urlBox.spellcheck = false; urlBox.autocomplete = 'off'; urlBox.value = 'https://' + HOST;
@@ -360,21 +387,35 @@
       if (t === ('https://' + HOST).toLowerCase() || t === HOST.toLowerCase()) { urlMsg.textContent = 'Lighthouse is already using ' + HOST + '.'; return; }
       switchAsk.show('Switch to ' + urlBox.value.trim() + '? Lighthouse restarts. The data it has for each Canvas site is kept apart, so nothing is mixed up and nothing is lost.');
     }, 'btn small');
-    const forgetAsk = sure('This deletes everything Lighthouse has learned on this computer, for every Canvas site: courses, students, grades, rubric marks, moderation samples, ticks and notes. It keeps your Canvas address and your Canvas login. It cannot be undone.', 'Yes, forget everything', async () => {
+    const forgetAsk = sure('This deletes everything Lighthouse has learned on this computer, for every Canvas site: courses, students, grades, rubric marks, moderation samples, ticks and notes. It keeps your Canvas address and your Canvas login. It cannot be undone and there is no copy.', 'Yes, forget everything', async () => {
       const r = await callS('forget', 'forget everything');
       if (r && r.ok) { forgetAsk.msg.textContent = 'Forgotten. Lighthouse is restarting; this window reopens in a few seconds.'; return; }
       forgetAsk.hide(); forgetMsg.textContent = (r && r.error) || 'Could not forget.';
-    });
+    }, 'forget');
     const forgetMsg = el('p', '', [], 'hint');
     const forgetB = btn('Forget everything\u2026', () => { forgetMsg.textContent = ''; forgetAsk.show(); }, 'btn small');
+    const daysBox = el('input', '', [], 'limitbox');
+    daysBox.type = 'number'; daysBox.min = '1'; daysBox.max = '365'; daysBox.value = '7';
+    daysBox.setAttribute('aria-label', 'Default extension in days');
+    ['keydown', 'keyup', 'keypress'].forEach(k => daysBox.addEventListener(k, (ev) => ev.stopPropagation()));
+    const daysMsg = el('p', '', [], 'hint');
+    const daysB = btn('Save', async () => {
+      const r = await callS('ext_days', {days: daysBox.value});
+      daysMsg.textContent = r && r.days ? 'Saved: ' + r.days + ' days.' : ((r && r.error) || 'Could not save.');
+      if (r && r.days) daysBox.value = r.days;
+    }, 'btn small');
+    callS('ext_days').then(r => { if (r && r.days) daysBox.value = r.days; });
     const settingsView = el('div', '', [
       el('p', 'Settings', [], 'eyebrow'),
+      el('p', 'Default extension', [], 'alab'),
+      el('p', 'How many days later an extension moves the close date. The due date is never changed.', [], 'hint'),
+      el('div', '', [daysBox, el('span', 'days'), daysB], 'daysrow'), daysMsg,
       el('p', 'Canvas site', [], 'alab'),
       el('p', 'Lighthouse works only on the Canvas site below. Use a test or beta copy of Canvas while you try things out.', [], 'hint'),
       urlBox, el('p', '', [switchB], 'row'), urlMsg, switchAsk.box,
       el('p', 'Forget everything', [], 'alab'),
       el('p', 'Wipe what Lighthouse has stored on this computer.', [], 'hint'),
-      el('p', '', [forgetB], 'row'), forgetMsg, forgetAsk.box], 'find');
+      el('p', '', [forgetB], 'row'), forgetMsg, forgetAsk.box], 'find settings');
 
     // students view: type a name or 9-digit number; pick one to see their courses and extensions
     const ssearch = el('input', '', [], 'search');
@@ -942,6 +983,52 @@
     search.addEventListener('keypress', (e) => e.stopPropagation());
 
     const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
+    // extensions view: a read-only preview of what extensions would add (nothing is written to Canvas)
+    const eSum = el('p', '', [], 'sumline'), eBody = el('div', '', [], 'ext');
+    const dtext = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : 'several dates';
+    const extView = el('div', '', [
+      el('p', 'Extensions', [], 'eyebrow'),
+      el('p', 'A preview only: nothing is written to Canvas. It uses what the last Sync read (tick Extensions, Assignments and Students).', [], 'hint'),
+      eSum, eBody], 'find settings');
+    async function loadExt() {
+      const r = await call('ext_plan');
+      if (!r) { eSum.textContent = 'Could not build the preview.'; return; }
+      eSum.textContent = r.entitled
+        ? r.entitled + ' students are entitled (' + r.entitled_enrolled + ' enrolled in these ' + r.courses + ' courses). Default ' + r.days + ' days, close date only. '
+          + r.additions + (r.additions === 1 ? ' addition' : ' additions') + ' across ' + r.assignments.filter(a => a.add_n).length + ' assignment(s)' + (r.new_overrides ? ', ' + r.new_overrides + ' needing a new override' : '') + '.'
+          + (r.moved_due ? ' ' + r.moved_due + ' existing rows also move the due date: check them.' : '')
+        : 'No extensions found yet. Run Sync with Extensions ticked.';
+      const parts = [];
+      const section = (t) => el('h3', t);
+      const states = [['included', 'Would be extended'], ['exempt', 'Exempt (no extension)'], ['past', 'Already closed']];
+      states.forEach(([key, title]) => {
+        const rows = r.assignments.filter(a => a.state.split(' ')[0] === key);
+        if (!rows.length) return;
+        parts.push(section(title + ' (' + rows.length + ')'));
+        rows.forEach(a => {
+          const who = el('div', '', [], 'who'); who.hidden = true;
+          who.textContent = a.add_n ? a.add.map(s => (s.name || 'Student ' + s.id) + (s.number ? ' ' + s.number : '')).join(', ') + (a.add_n > a.add.length ? ' and ' + (a.add_n - a.add.length) + ' more' : '') : '';
+          const acts = el('div', '', [], 'acts');
+          if (a.state !== 'past') {
+            const exemptNow = a.state.startsWith('exempt');
+            acts.append(btn(exemptNow ? 'Include' : 'Exempt', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: !exemptNow}); loadExt(); }, 'lnk'));
+            if (a.manual !== null && a.manual !== undefined) acts.append(btn('Back to automatic', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: null}); loadExt(); }, 'lnk'));
+          }
+          if (a.add_n) acts.append(btn('Who', () => { who.hidden = !who.hidden; }, 'lnk'));
+          const row = el('div', '', [el('div', a.title, [], 'nm'),
+            el('div', a.course + ' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' already named' : '')), [], 'sb'),
+            acts, who], 'xr');
+          parts.push(row);
+        });
+      });
+      if (r.students.length) {
+        parts.push(section('Entitled students (' + r.entitled + ')'));
+        r.students.forEach(s => parts.push(el('div', '', [el('div', (s.name || 'Student ' + s.id) + (s.number ? '  ' + s.number : ''), [], 'nm'),
+          el('div', s.days + ' days \u00b7 on ' + s.seen_on + ' extension' + (s.seen_on === 1 ? '' : 's') + (s.enrolled_in ? ' \u00b7 enrolled in ' + s.enrolled_in : ' \u00b7 not in these courses') + (s.to_add ? ' \u00b7 ' + s.to_add + ' to add' : ''), [], 'sb')], 'xr')));
+      }
+      eBody.replaceChildren(...parts);
+    }
+    const navExt = btn('Extensions', () => { setView('extensions'); loadExt(); }, '');
     const navWork = btn('Sync', () => setView('work'), '');
     const navAdmin = btn('Admin', () => { setView('admin'); setTimeout(() => asearch.focus(), 0); }, '');
     const navAssign = btn('Assignments', () => { setView('assignments'); setTimeout(() => xsearch.focus(), 0); searchAssignments(); }, '');
@@ -968,9 +1055,9 @@
         + (rate ? rate.toFixed(rate < 10 ? 1 : 0) + '/min \u00b7 about ' + dur((p.total - p.done) / rate * 60) + ' left \u00b7 ' + dur(p.elapsed) + ' elapsed'
                 : (p.total ? 'working out the rate \u00b7 ' : 'working \u00b7 ') + dur(p.elapsed) + ' elapsed');
     };
-    const nav = el('div', '', [navFind, navStudents, navAssign, navAdmin, navWork], 'nav');
+    const nav = el('div', '', [navFind, navStudents, navAssign, navExt, navAdmin, navWork], 'nav');
 
-    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, settingsView, work], 'box');
+    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, settingsView, extView, work], 'box');
     root.appendChild(box);
 
     let full = sessionStorage.getItem('audit_full') === '1';
@@ -989,6 +1076,8 @@
       find.hidden = !(open && v === 'find');
       adminView.hidden = !(open && v === 'admin');
       settingsView.hidden = !(open && v === 'settings');
+      extView.hidden = !(open && v === 'extensions');
+      navExt.classList.toggle('on', v === 'extensions');
       gearB.classList.toggle('on', v === 'settings');
       studentsView.hidden = !(open && v === 'students');
       assignView.hidden = !(open && v === 'assignments');
@@ -1011,6 +1100,7 @@
       if (!on || view === 'find') focusSearch();
     };
     const setView = (v) => { view = v; sessionStorage.setItem('audit_view', v); paint(); };
+    if (view === 'extensions') setTimeout(loadExt, 0);
     bar.onclick = () => { open = !open; sessionStorage.setItem('audit_open', open ? '1' : '0'); paint(); };
     paint();
 

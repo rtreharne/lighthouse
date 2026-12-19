@@ -457,6 +457,56 @@ class Tests(unittest.TestCase):
         finally:
             audit.DATA, audit.SITE_FILE, audit.SITES, audit.SETTINGS_FILE = old
 
+    def test_extension_plan_preview(self):
+        def row(aid, sid, lock=7, due=0):
+            return {"student_canvas_id": sid, "assignment_id": aid, "course_id": "1", "lock_days": str(lock), "due_days": str(due), "base_due": ""}
+        courses = {"1": {"name": "202627-BIOS1 - Course", "assignments": [
+            {"id": "10", "title": "Report", "due": "2999-01-01T10:00:00Z", "multi": False},     # upcoming, already has the override
+            {"id": "11", "title": "Quiz-like", "due": "2999-02-01T10:00:00Z", "multi": False},   # upcoming, nobody extended: exempt
+            {"id": "12", "title": "Old", "due": "2000-01-01T10:00:00Z", "multi": False},         # past
+            {"id": "13", "title": "Multi", "due": "", "multi": True}]}}
+        enrolled = {"1": [{"id": i, "name": "S" + i, "number": "9" + i} for i in ("1", "2", "3", "5")]}
+        # s1 and s2 are on the upcoming override, s5 only on the past one; s3 has no extension anywhere; s4 is not enrolled
+        rows = [row("10", "1"), row("10", "2"), row("10", "4"), row("12", "5"), row("12", "1", lock=14), row("12", "1", lock=14)]
+        p = audit.extension_plan_from(rows, courses, enrolled, {}, 7, "2026-12-19T12:00")
+        by = {r["id"]: r for r in p["assignments"]}
+        self.assertEqual(p["entitled"], 4)                                    # s1, s2, s4, s5
+        self.assertEqual({s["id"]: s["days"] for s in p["students"]}["1"], 14)   # their most common shift
+        self.assertEqual((by["10"]["state"], by["11"]["state"], by["12"]["state"], by["13"]["state"]), ("included", "exempt", "past", "exempt"))
+        self.assertEqual([x["id"] for x in by["10"]["add"]], ["5"])           # s5 is entitled and enrolled but not on this override; s4 is not enrolled
+        self.assertEqual((by["11"]["add_n"], by["12"]["add_n"]), (0, 0))      # exempt and past assignments are never touched
+        self.assertEqual(p["additions"], 1)
+        # the owner's choices win: exempt the included one, include the exempt one (which then needs a new override)
+        q = audit.extension_plan_from(rows, courses, enrolled, {"10": True, "11": False}, 7, "2026-12-19T12:00")
+        by = {r["id"]: r for r in q["assignments"]}
+        self.assertEqual((by["10"]["state"], by["10"]["add_n"]), ("exempt (you)", 0))
+        self.assertEqual((by["11"]["state"], by["11"]["new_override"], by["11"]["add_n"]), ("included (you)", True, 3))   # s1, s2, s5
+        # a close date that moves later and a due date that moves too is counted so the owner can see it
+        self.assertEqual(audit.extension_plan_from([row("10", "1", due=2)], courses, enrolled, {}, 7, "2026-12-19T12:00")["moved_due"], 1)
+
+    def test_default_days_and_exempt_choices(self):
+        import tempfile
+        old = (audit.DATA, audit.SETTINGS_FILE, audit.EXT_FILE)
+        try:
+            d = Path(tempfile.mkdtemp())
+            audit.DATA, audit.SETTINGS_FILE, audit.EXT_FILE = d, d / "settings.json", d / "extensions.json"
+            self.assertEqual(audit.default_days(), 7)
+            self.assertEqual(audit.set_default_days({"days": "10"}), {"days": 10})
+            self.assertEqual(audit.default_days(), 10)
+            for bad in ({"days": 0}, {"days": "x"}, {"days": 999}, None):
+                self.assertIn("error", audit.set_default_days(bad))
+            self.assertEqual(audit.default_days(), 10)
+            audit.save_settings(dict(audit.load_settings(), url="https://x.example.ac.uk"))
+            audit.set_default_days({"days": 3})
+            self.assertEqual(audit.load_settings()["url"], "https://x.example.ac.uk")      # the address survives
+            self.assertEqual(audit.set_exempt({"assignment_id": "5", "exempt": True}), {"exempt": True})
+            self.assertEqual(audit.load_exempt(), {"5": True})
+            self.assertEqual(audit.set_exempt({"assignment_id": "5", "exempt": None}), {"exempt": None})
+            self.assertEqual(audit.load_exempt(), {})
+            self.assertIsNone(audit.set_exempt({"assignment_id": "../x", "exempt": True}))
+        finally:
+            audit.DATA, audit.SETTINGS_FILE, audit.EXT_FILE = old
+
     def test_account_links(self):
         links = [("/accounts/409", "School of Biosciences"), ("/accounts/409/sub_accounts", "0"),
                  ("/accounts/409/settings#tab-settings", "Settings for School of Biosciences"),
