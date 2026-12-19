@@ -7,7 +7,7 @@ find individual extensions. It is **read-only**: it never changes anything in Ca
 It runs on your own computer, in a Chrome window of its own. You log in to Canvas yourself. Nothing is uploaded
 anywhere; everything it learns stays in a `data` folder next to the program.
 
-**Jump to:** [Windows (MWS)](#install-on-a-university-windows-computer-mws) · [Linux](#install-on-linux) ·
+**Jump to:** [Windows](#install-on-windows-including-university-managed-computers) · [Linux](#install-on-linux) ·
 [First run](#first-run) · [Problems](#if-something-goes-wrong) · [Updating and removing](#updating-removing-and-logging-out) ·
 [What it does](#course-switcher) · [For the person who builds the download](#building-the-download-maintainers)
 
@@ -15,12 +15,13 @@ anywhere; everything it learns stays in a `data` folder next to the program.
 
 ## Before you start
 
-You need three things. Check them first and the install takes about two minutes.
+You need four things. Check them first and the install takes about two minutes.
 
 | You need | How to check | If you don't have it |
 |---|---|---|
 | **Google Chrome** | Windows: press the Windows key, type `chrome`. Linux: type `google-chrome --version` in a terminal. | Install it from <https://www.google.com/chrome/>. On a university computer use Software Center / the app catalogue, or ask IT. |
 | **The download** (a `.zip` for Windows, a `.tar.gz` for Linux) | See step 1 of your section below. | Ask the person who gave you this guide. |
+| **Your Canvas address** | The web address you see in your browser when you are in Canvas, such as `https://canvas.liverpool.ac.uk` (use your own institution's). | Ask your Canvas administrator. The installer asks you to type it. |
 | **Your Canvas login** | You can already sign in to Canvas in your normal browser. | You sign in yourself, in Lighthouse's own window, the first time. Lighthouse never sees your password. |
 
 You do **not** need: admin rights, Python, an internet connection for the install itself (Windows), or any change to
@@ -28,7 +29,7 @@ your normal Chrome. Lighthouse does not install anything into your normal Chrome
 
 ---
 
-## Install on a university Windows computer (MWS)
+## Install on Windows (including university managed computers)
 
 ### 1. Download the file
 
@@ -55,7 +56,10 @@ your normal Chrome. Lighthouse does not install anything into your normal Chrome
    this about any file from the internet. The program is not signed.)
 3. A black window opens and prints lines such as *Installing Playwright from the wheels in this folder...*. Wait.
    It takes under a minute.
-4. It is finished when you see:
+4. **It asks for your Canvas address.** Type it exactly as it appears in your browser when you are in Canvas, for
+   example `https://canvas.liverpool.ac.uk`, and press **Enter**. (Anything after the `.uk` or `.com` is ignored,
+   and the `https://` is added for you if you leave it out.) If you get it wrong it says so and asks again.
+5. It is finished when you see:
 
    ```
    Playwright ok
@@ -66,7 +70,7 @@ your normal Chrome. Lighthouse does not install anything into your normal Chrome
    Done. Start Lighthouse from its shortcut (Desktop or Start menu)...
    ```
 
-5. Press any key to close the window.
+6. Press any key to close the window.
 
 If the black window shows `No Chrome, Chromium or Edge found`, install Chrome (see *Before you start*). You do not
 need to run the installer again.
@@ -120,7 +124,9 @@ cd lighthouse
 ./install.sh
 ```
 
-No `sudo` is needed. It finishes with `Done.` and writes a launcher into your application menu. If it says
+No `sudo` is needed. Partway through it **asks for your Canvas address**: type it as it appears in your browser
+(for example `https://canvas.liverpool.ac.uk`) and press **Enter**. It finishes with `Done.` and writes a launcher
+into your application menu. If it says
 `Playwright's driver will not start ... libatomic`, run `sudo apt install libatomic1` (Debian/Ubuntu) and then
 `./install.sh` again.
 
@@ -135,7 +141,7 @@ Now go to [First run](#first-run).
 
 1. **A Chrome window opens** and takes you to Canvas. This is Lighthouse's own window; your normal Chrome is not
    touched. It looks like ordinary Chrome.
-2. **Sign in to Canvas** in that window (at the University of Liverpool: your usual Microsoft sign-in and the
+2. **Sign in to Canvas** in that window, the way you normally do (your institution's single sign-in, and any
    multi-factor prompt). You only do this once: the window remembers you.
 3. A slim **Lighthouse panel** appears down the right-hand side of every Canvas page, with a lighthouse picture.
    Click **Begin**.
@@ -184,9 +190,9 @@ codes, never student names.
 - **Remove Lighthouse completely:** do the step above, then delete the `lighthouse` folder. This also deletes
   your `data` folder, so copy anything you want to keep first.
 - **Log Lighthouse out of Canvas:** close its window and delete the `data/profile` folder.
-- **A different Canvas site:** install with `--url`, for example
+- **Change the Canvas site** (or skip the question): run the installer again with `--url`, for example
   `python\python.exe install.py --url https://canvas.example.ac.uk` (Linux: `python3 install.py --url ...`).
-  The default is `https://canvas.liverpool.ac.uk`.
+  The shortcuts are replaced with ones for the new address.
 
 ---
 
@@ -205,7 +211,7 @@ This writes `dist/lighthouse-windows-x64.zip` (the official embeddable Python 3.
 pinned SHA-256, plus the Playwright wheels, the app and `install.py`) and `dist/lighthouse-linux-x64.tar.gz` (the
 Playwright wheels for Python 3.10 to 3.13 and the app; any other Python falls back to PyPI). Publish both as assets of a
 GitHub release so the links above work. `INSTALL.bat`, `install.sh`, `INSTALL.txt` and `install.py` live in `tools/`.
-Nothing from `data/` is ever bundled. The installer options: `--url`, `--no-shortcuts`, `--remove`.
+Nothing from `data/` is ever bundled. The installer asks for the Canvas address (any Canvas site works; there is no default). Options: `--url`, `--no-shortcuts`, `--remove`.
 
 **Running from source instead** (developers; needs Python 3.9+):
 

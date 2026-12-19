@@ -1,8 +1,8 @@
 """Installs Lighthouse from this folder. No admin rights; nothing outside this folder is changed except the shortcuts.
 
-    python install.py                 install, and make the shortcuts
+    python install.py                 install; it asks for your Canvas address, then makes the shortcuts
+    python install.py --url https://canvas.example.ac.uk   give the address up front (no question)
     python install.py --no-shortcuts  install only
-    python install.py --url https://canvas.example.ac.uk   a different Canvas address
     python install.py --remove        take the shortcuts away again (your data/ folder is left alone)
 
 Windows bundles run it with the Python that ships in python\\; on Linux it uses your Python 3.9 or newer.
@@ -18,7 +18,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 NAME = "Lighthouse"
-DEFAULT_URL = "https://canvas.liverpool.ac.uk"
 WINDOWS = os.name == "nt"
 
 
@@ -41,6 +40,37 @@ def install_wheels():
     check = [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import playwright.sync_api; print('Playwright ok')", str(lib)]
     if subprocess.call(check) != 0:
         sys.exit("Playwright installed but does not import. Delete the lib folder and run this again.")
+
+
+def normalise_url(text):
+    """'canvas.example.ac.uk', 'https://canvas.example.ac.uk/courses/1' -> 'https://canvas.example.ac.uk'; None if it is not an address."""
+    from urllib.parse import urlparse
+    text = (text or "").strip().strip('"\'')
+    if not text:
+        return None
+    if "://" not in text:
+        text = "https://" + text
+    u = urlparse(text)
+    if u.scheme != "https" or not u.hostname or "." not in u.hostname or " " in u.netloc:
+        return None
+    return "https://" + u.netloc.lower()
+
+
+def ask_url():
+    """Lighthouse works with any Canvas site, so the user says which one."""
+    if not sys.stdin or not sys.stdin.isatty():
+        sys.exit("Say which Canvas site to use:  install.py --url https://your-canvas.example.ac.uk")
+    say("Which Canvas site will you use? Type its web address, for example https://canvas.liverpool.ac.uk")
+    say("(the address you see in your browser when you are in Canvas, without anything after the .uk or .com)\n")
+    while True:
+        try:
+            url = normalise_url(input("Canvas address: "))
+        except EOFError:
+            sys.exit("No Canvas address given. Run again and type it, or use:  install.py --url https://your-canvas.example.ac.uk")
+        if url:
+            say(f"Using {url}\n")
+            return url
+        say("That does not look like a web address. It should look like https://canvas.example.ac.uk. Try again.")
 
 
 def check_driver():
@@ -145,19 +175,19 @@ def check_browser():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--url", default=DEFAULT_URL)
+    ap.add_argument("--url", default=None, help="your Canvas address, e.g. https://canvas.example.ac.uk (asked for if left out)")
     ap.add_argument("--no-shortcuts", action="store_true")
     ap.add_argument("--remove", action="store_true")
     a = ap.parse_args()
-    if not a.url.startswith("https://"):
-        sys.exit("--url must start with https://")
-    url = a.url.rstrip("/")
     shortcuts = windows_shortcuts if WINDOWS else linux_shortcuts
     if a.remove:
-        shortcuts(url, True)
+        shortcuts("", True)
         return
     if sys.version_info < (3, 9):
         sys.exit("Lighthouse needs Python 3.9 or newer.")
+    url = normalise_url(a.url) if a.url else ask_url()
+    if not url:
+        sys.exit("--url must be a web address such as https://canvas.example.ac.uk")
     say(f"Installing {NAME} in {HERE}\n")
     install_wheels()
     if WINDOWS:

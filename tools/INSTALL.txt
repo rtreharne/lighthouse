@@ -7,7 +7,8 @@ its own; it never touches your normal Chrome profile. No admin rights are needed
 WINDOWS
   1. Right-click the zip, "Extract All...", to a folder you own (Documents is fine).
      Do not run anything from inside the zip.
-  2. Double-click INSTALL.bat. It sets up Playwright (no internet needed) and puts a Lighthouse
+  2. Double-click INSTALL.bat. It sets up Playwright (no internet needed), asks for your Canvas address
+     (type it, for example https://canvas.liverpool.ac.uk, and press Enter) and puts a Lighthouse
      shortcut on your Desktop and in the Start menu.
   3. If INSTALL.bat is blocked, open a Command Prompt in the folder and run:
          python\python.exe install.py
@@ -15,10 +16,12 @@ WINDOWS
 
 LINUX
   1. tar xzf lighthouse-linux-x64.tar.gz   (anywhere you own)
-  2. cd lighthouse && ./install.sh         (needs Python 3.9 or newer; no root needed)
+  2. cd lighthouse && ./install.sh         (needs Python 3.9 or newer; no root needed; it asks for your
+                                            Canvas address, e.g. https://canvas.liverpool.ac.uk)
   3. Start it from the application menu, or ./start-lighthouse.sh
 
-A different Canvas site:   install with  --url https://your-canvas.example.ac.uk
+Skip the question:         install with  --url https://your-canvas.example.ac.uk
+Change the Canvas site:    run the install again with the new address
 Take the shortcuts away:   python install.py --remove     (your data folder is left alone)
 Log out / start fresh:     delete the data/profile folder.
 

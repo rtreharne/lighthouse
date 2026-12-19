@@ -396,6 +396,16 @@ class Tests(unittest.TestCase):
         import importlib.util, os, tempfile
         spec = importlib.util.spec_from_file_location("lh_install", Path(__file__).parent / "tools" / "install.py")
         inst = importlib.util.module_from_spec(spec); spec.loader.exec_module(inst)
+        n = inst.normalise_url
+        self.assertEqual(n("https://Canvas.Example.ac.uk/courses/5"), "https://canvas.example.ac.uk")
+        self.assertEqual(n(" canvas.example.ac.uk "), "https://canvas.example.ac.uk")
+        self.assertEqual(n("\"https://canvas.example.ac.uk/\""), "https://canvas.example.ac.uk")
+        for bad in ("", "http://canvas.example.ac.uk", "nonsense", "a b.com", None):
+            self.assertIsNone(n(bad))
+        from unittest import mock
+        answers = iter(["nope", "canvas.example.ac.uk"])
+        with mock.patch.object(inst.sys, "stdin", mock.Mock(isatty=lambda: True)), mock.patch("builtins.input", lambda _p: next(answers)):
+            self.assertEqual(inst.ask_url(), "https://canvas.example.ac.uk")
         exe = audit.find_chrome()
         self.assertTrue(exe is None or os.path.exists(exe))
         old = os.environ.get("XDG_DATA_HOME")
