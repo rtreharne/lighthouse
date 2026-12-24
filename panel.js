@@ -187,6 +187,59 @@
     .limited .row { margin: 8px 0 0; }
     .btn.small { padding: 7px 16px; margin-right: 14px; }
     .alab { overflow-wrap: anywhere; letter-spacing: .12em; }
+    /* Polish: one gutter for every edge, Cormorant for display (mark, titles, tabs, search), Inter for everything you read */
+    .box { --gx: 28px; }
+    .full { --gx: 40px; }
+    .bar { padding: 18px var(--gx); }
+    .nav { display: grid; grid-template-columns: repeat(3, max-content); justify-content: space-between; gap: 14px 18px; padding: 18px var(--gx) 0; }
+    .nav button { justify-self: start; }
+    .full .nav { display: flex; justify-content: flex-start; gap: 36px; padding: 18px var(--gx) 0; }
+    .nav button { font-size: 16.5px; padding-bottom: 6px; }
+    .eyebrow { color: #1a1a1a; }
+    .settings .daysrow span { font: 400 13px/1 ${SANS}; color: #8a8a8a; }
+    .prog, .full .prog { padding: 16px var(--gx) 4px; }
+    .landing { padding: 8px var(--gx) 20px; }
+    .work, .full .work { padding: 32px var(--gx) 36px; overflow-y: auto; overscroll-behavior: contain; }
+    .find, .full .find { padding: 28px var(--gx) 0; }
+    .settings, .full .settings { overflow-y: auto; overscroll-behavior: contain; padding-bottom: 56px; }
+    .full .settings > * { max-width: 720px; }
+    .full .bar { padding-left: max(var(--gx), calc((100vw - 1180px) / 2 + var(--gx))); padding-right: max(var(--gx), calc((100vw - 1180px) / 2 + var(--gx))); }
+    .list, .full .find .list { margin: 0 calc(var(--gx) * -1); }
+    .item { padding: 10px var(--gx) 10px calc(var(--gx) - 2px); }
+    .detail { margin: 0 calc(var(--gx) * -1); padding: 8px var(--gx) 36px; }
+    pre { min-height: 160px; }
+    .eyebrow { font-size: 13px; letter-spacing: .3em; margin: 0 0 12px; }
+    .title { margin: 0 0 10px; }
+    .status { font: 400 13.5px/1.65 ${SANS}; margin: 0 0 26px; }
+    .lede { font: 400 14px/1.7 ${SANS}; margin: 20px 0 26px; }
+    .hint { font: 400 13px/1.65 ${SANS}; margin: 0 0 14px; }
+    .none { font: 400 13px/1.6 ${SANS}; padding: 10px 0; }
+    .adminline, .limiton { font: 400 13px/1.6 ${SANS}; margin: 0 0 16px; }
+    .adminline .lnk { font-size: 13px; }
+    .alab, .flabel { font: 500 10.5px/1.4 ${SANS}; letter-spacing: .2em; margin: 22px 0 8px; }
+    .check { padding: 10px 0; gap: 14px; }
+    .check input { margin-top: 3px; }
+    .cname { font: 500 14px/1.45 ${SANS}; }
+    .chint { font: 400 12.5px/1.55 ${SANS}; margin-top: 3px; }
+    .checks { margin: 0 0 28px; }
+    .row { margin: 0 0 20px; }
+    .lnk { font: 400 13px/1.4 ${SANS}; margin-right: 18px; text-underline-offset: .25em; }
+    .meta .lnk { font-size: 12px; }
+    .meta { margin: 12px 0 14px; }
+    .btn { font: 500 11px/1 ${SANS}; letter-spacing: .16em; padding: 14px 26px; }
+    .btn.small { padding: 11px 20px; }
+    .limitbox { font: 400 13.5px/1.4 ${SANS}; padding: 10px 12px; margin-top: 6px; }
+    .search { padding: 6px 0 10px; }
+    .settings > .eyebrow { margin: 4px 0 20px; }
+    .settings .alab, .ext h3 { margin: 48px 0 12px; }
+    .settings > .eyebrow + .alab { margin-top: 8px; }
+    .settings .hint { margin: 0 0 20px; }
+    .settings .limitbox { margin: 0 0 22px; }
+    .settings .row { margin: 0 0 20px; }
+    .settings .sure { padding: 20px 22px; }
+    .ext .xr { padding: 16px 0; }
+    .ext .xr .acts { margin-top: 12px; }
+    .ext .who { margin-top: 12px; }
     @keyframes unveil { from { opacity: 0; filter: blur(14px); transform: translateY(.06em) scale(1.04); }
                         60% { opacity: 1; } to { opacity: 1; filter: blur(0); transform: none; } }
     @keyframes draw { from { transform: scaleX(0); } to { transform: scaleX(1); } }

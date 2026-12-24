@@ -1,8 +1,8 @@
 # Lighthouse (Canvas extension audit): working notes for Claude
 
-A standalone tool for teachers to audit (and later apply) individual assignment extensions across their Canvas courses. **Independent of the Lighthouse LTI app**: no shared code, architecture or data. Do not import from or refer to it.
+A standalone tool for teachers to audit (and later apply) individual assignment extensions across their Canvas courses. It stands alone: no shared code, architecture or data with any other project.
 
-One exception, requested by the owner on 2026-12-18: this tool takes the LTI app's *look*. `assets/` holds copies of its Cormorant Garamond font (SIL OFL, licence in `assets/OFL.txt`) and its lighthouse sketch (resized), and the panel follows its palette (ink `#1a1a1a`, muted `#8a8a8a`, line `#e6e6e6`, paper white), letterspaced wordmark and hairline rule. Assets only: still no code, architecture or data shared.
+Look (owner's request, 2026-12-18): `assets/` holds the Cormorant Garamond font (SIL OFL, licence in `assets/OFL.txt`) and the lighthouse sketch (resized), and the panel follows the palette (ink `#1a1a1a`, muted `#8a8a8a`, line `#e6e6e6`, paper white), letterspaced wordmark and hairline rule. Assets only.
 
 Owner's request, 2026-12-19: Inter (Latin 400 and 500 woff2 from `@fontsource/inter`, SIL OFL, licence in `assets/OFL-Inter.txt`) is the partner font for the dense parts (list rows, details, meta and progress lines); Cormorant stays for the wordmark, titles, tabs and search. Inlined as base64 like Cormorant (`__INTER400__`, `__INTER500__`).
 
