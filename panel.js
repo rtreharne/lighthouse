@@ -190,12 +190,18 @@
     /* Polish: one gutter for every edge, Cormorant for display (mark, titles, tabs, search), Inter for everything you read */
     .box { --gx: 28px; }
     .full { --gx: 40px; }
-    .bar { padding: 18px var(--gx); }
-    .nav { display: grid; grid-template-columns: repeat(3, max-content); justify-content: space-between; gap: 14px 18px; padding: 18px var(--gx) 0; }
-    .nav button { justify-self: start; }
-    .full .nav { display: flex; justify-content: flex-start; gap: 36px; padding: 18px var(--gx) 0; }
-    .nav button { font-size: 16.5px; padding-bottom: 6px; }
+    .bar { padding: 18px var(--gx); gap: 16px; }
+    .tools { gap: 14px; flex: none; }
+    .nav { display: flex; justify-content: space-between; gap: 10px; padding: 14px var(--gx) 0; }
+    .nav button { font-size: 14px; padding-bottom: 5px; white-space: nowrap; }
+    .full .nav { justify-content: flex-start; gap: 36px; padding: 18px var(--gx) 0; }
+    .full .nav button { font-size: 16.5px; padding-bottom: 6px; }
     .eyebrow { color: #1a1a1a; }
+    .years { display: flex; gap: 2px; padding: 14px var(--gx) 0 calc(var(--gx) - 9px); }
+    .years button { font: 500 10.5px/1 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: #8a8a8a; background: none; border: 1px solid transparent; border-radius: 0; padding: 7px 9px; cursor: pointer; white-space: nowrap; }
+    .years button:hover { color: #1a1a1a; }
+    .years button.on { color: #1a1a1a; border-color: #1a1a1a; }
+    .full .years { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: calc(var(--gx) - 9px); padding-right: var(--gx); }
     .settings .daysrow span { font: 400 13px/1 ${SANS}; color: #8a8a8a; }
     .prog, .full .prog { padding: 16px var(--gx) 4px; }
     .landing { padding: 8px var(--gx) 20px; }
@@ -237,7 +243,14 @@
     .settings .limitbox { margin: 0 0 22px; }
     .settings .row { margin: 0 0 20px; }
     .settings .sure { padding: 20px 22px; }
-    .ext .xr { padding: 16px 0; }
+    .ext .xr { padding: 18px 0; }
+    .ext .xr .sb a { color: #8a8a8a; text-decoration-color: #c8c8c8; }
+    .ext .xr .sb a:hover { color: #1a1a1a; text-decoration-color: #1a1a1a; }
+    .settings .sumline { margin: 0 0 8px; }
+    .sumline .stats { margin: 6px 0 14px; padding: 18px 0; gap: 18px 24px; }
+    .actrow { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin: 0 0 22px; }
+    .actrow .lnk { margin: 0; }
+    .actrow .sb { font: 400 12.5px/1.4 ${SANS}; color: #8a8a8a; font-variant-numeric: tabular-nums; margin: 0; }
     .ext .xr .acts { margin-top: 12px; }
     .ext .who { margin-top: 12px; }
     @keyframes unveil { from { opacity: 0; filter: blur(14px); transform: translateY(.06em) scale(1.04); }
@@ -283,12 +296,15 @@
     const fullB = el('span', '\u2922', [], 'fullb');          // expand to the whole window / back
     fullB.setAttribute('role', 'button');
     fullB.onclick = (e) => { e.stopPropagation(); setFull(!full); };
+    const syncTab = el('span', '\u21BB', [], 'gearb');           // update from Canvas (the Sync view)
+    syncTab.setAttribute('role', 'button'); syncTab.title = 'Sync: update from Canvas'; syncTab.setAttribute('aria-label', 'Sync: update from Canvas');
+    syncTab.onclick = (e) => { e.stopPropagation(); setView(view === 'work' ? 'find' : 'work'); };
     const gearB = el('span', '\u2699', [], 'gearb');           // settings
     gearB.setAttribute('role', 'button'); gearB.title = 'Settings'; gearB.setAttribute('aria-label', 'Settings');
     gearB.onclick = (e) => { e.stopPropagation(); setView(view === 'settings' ? 'find' : 'settings'); };
     const site = el('span', HOST, [], 'site');                 // which Canvas site this is, always in view
     site.title = 'The Canvas site Lighthouse is using';
-    const bar = el('div', '', [el('span', '', [mark, site], 'brand'), el('span', '', [gearB, fullB, arrow], 'tools')], 'bar');
+    const bar = el('div', '', [el('span', '', [mark, site], 'brand'), el('span', '', [syncTab, gearB, fullB, arrow], 'tools')], 'bar');
 
     // landing view
     const sketch = el('canvas', '', [], 'sketch');
@@ -630,10 +646,12 @@
     };
     // ---- students
     const dateText = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : 'none';
+    let curYear = '';                                            // the year-group filter: '', '1', '2', '3' or 'm'
+    const YEAR_NAMES = {'1': 'Year 1', '2': 'Year 2', '3': 'Year 3', m: 'Masters'};
     const showSMeta = () => {
       smetaText.textContent = sreading ? 'Reading students: ' + (snote || 'starting') + ' '
         : !speople ? (limited() ? 'No students read yet. ' : 'Set a limit in Courses first. ')
-        : speople + ' students in ' + sread + ' courses \u00b7 read ' + ago(supdated) + ' ';
+        : speople + (curYear ? ' ' + YEAR_NAMES[curYear] : '') + ' students in ' + sread + ' courses \u00b7 read ' + ago(supdated) + ' ';
       sreadB.hidden = sreading || !limited();
       sreadB.textContent = speople ? 'Read again' : 'Read students';
     };
@@ -986,7 +1004,7 @@
       ssig = sig;
       const keep = slist.scrollTop;
       slist.replaceChildren(...shits.map((h, i) => {
-        const li = el('li', '', [el('div', h.name, [], 'nm'), el('div', [h.number, h.courses + (h.courses === 1 ? ' course' : ' courses')].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
+        const li = el('li', '', [el('div', h.name, [], 'nm'), el('div', [h.number, h.years, h.courses + (h.courses === 1 ? ' course' : ' courses')].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
         li.setAttribute('role', 'option');
         li.onclick = () => showStudent(h.id);
         li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && ssel !== i) { ssel = i; hiliteS(); } };
@@ -1040,11 +1058,11 @@
 
     const navFind = btn('Courses', () => { setView('find'); focusSearch(); }, '');
     // extensions view: a read-only preview of what extensions would add (nothing is written to Canvas)
-    const eSum = el('p', '', [], 'sumline'), eBody = el('div', '', [], 'ext');
+    const eSum = el('div', '', [], 'sumline'), eBody = el('div', '', [], 'ext');
     const dtext = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : 'several dates';
     const extView = el('div', '', [
       el('p', 'Extensions', [], 'eyebrow'),
-      el('p', 'A preview only: nothing is written to Canvas. It uses what the last Sync read (tick Extensions, Assignments and Students).', [], 'hint'),
+      el('p', 'What would change, worked out from the last Sync (tick Extensions, Assignments and Students). Nothing is written to Canvas until you choose Apply and type to confirm.', [], 'hint'),
       eSum, eBody], 'find settings');
     const courseLink = (a) => {                                 // a plain link to the course, in a new tab
       const l = el('a', a.course); l.href = '/courses/' + encodeURIComponent(a.course_id); l.target = '_blank'; l.rel = 'noopener';
@@ -1057,11 +1075,13 @@
     async function loadExt() {
       const r = await call('ext_plan');
       if (!r) { eSum.textContent = 'Could not build the preview.'; return; }
-      eSum.textContent = r.entitled
-        ? r.entitled + ' students are entitled (' + r.entitled_enrolled + ' enrolled in these ' + r.courses + ' courses). Default ' + r.days + ' days, close date only. '
-          + r.additions + (r.additions === 1 ? ' addition' : ' additions') + ' across ' + r.assignments.filter(a => a.add_n).length + ' assignment(s)' + (r.new_overrides ? ', ' + r.new_overrides + ' needing a new override' : '') + '.'
-          + (r.moved_due ? ' ' + r.moved_due + ' existing rows also move the due date: check them.' : '')
-        : 'No extensions found yet. Run Sync with Extensions ticked.';
+      const xstat = (k, v) => el('div', '', [el('div', String(v), [], 'nm'), el('div', k, [], 'sb')]);
+      if (r.entitled) {
+        const tiles = [xstat('entitled', r.entitled), xstat('enrolled here', r.entitled_enrolled), xstat('additions', r.additions), xstat('days, close date only', r.days)];
+        if (r.new_overrides) tiles.push(xstat('new overrides', r.new_overrides));
+        eSum.replaceChildren(el('div', '', tiles, 'stats'),
+          ...(r.moved_due ? [el('p', r.moved_due + ' existing rows also move the due date: check them.', [], 'hint')] : []));
+      } else eSum.replaceChildren(el('p', 'No extensions found yet. Run Sync with Extensions ticked.', [], 'hint'));
       const parts = [];
       const section = (t) => el('h3', t);
       const todoRows = r.assignments.filter(a => a.add_n && a.state.startsWith('included'));
@@ -1069,14 +1089,14 @@
         const allMsg = el('p', '', [], 'hint');
         const nNew = todoRows.filter(a => a.new_override).length, nAdd = todoRows.reduce((n, a) => n + a.add_n, 0);
         const allAsk = sure('This changes Canvas (' + r.host + '). It goes through ' + todoRows.length + ' assignment(s) one at a time, adding ' + nAdd + ' student(s)' + (nNew ? ' and creating ' + nNew + ' new extensions override(s)' : '') + '. Each is saved through the assignment\u2019s edit form, read back and recorded so it can be undone. It stops at the first assignment that does not read back as intended. Nothing is changed for exempt or already closed assignments.', 'Yes, apply all', async () => {
-          allAsk.hide(); allMsg.textContent = 'Applying\u2026 keep this tab open.';
+          allAsk.hide(); allMsg.textContent = 'Applying\u2026 about ' + Math.max(1, Math.round(nAdd * 3.2 / 60)) + ' minute(s) in all, one assignment at a time. Keep this tab open.';
           const s = await call('ext_apply_all', {confirm: 'apply all'});
           if (!s || !s.ok) { allMsg.textContent = (s && s.message) || 'Could not start.'; return; }
           watchJob(allMsg);
         }, 'apply all');
-        const allB = btn('Apply all\u2026 (' + todoRows.length + ' assignment' + (todoRows.length === 1 ? '' : 's') + ', ' + nAdd + ' addition' + (nAdd === 1 ? '' : 's') + ')', () => allAsk.show(), 'btn small');
+        const allB = btn('Apply all\u2026', () => allAsk.show(), 'btn small');
         const stopJ = btn('Stop', () => call('stop'), 'lnk');
-        parts.push(el('p', '', [allB, stopJ], 'row'), allMsg, allAsk.box);
+        parts.push(el('div', '', [allB, el('span', todoRows.length + ' assignment' + (todoRows.length === 1 ? '' : 's') + ' \u00b7 ' + nAdd + ' addition' + (nAdd === 1 ? '' : 's'), [], 'sb'), stopJ], 'actrow'), allMsg, allAsk.box);
       }
       const states = [['included', 'Would be extended'], ['exempt', 'Exempt (no extension)'], ['past', 'Already closed']];
       states.forEach(([key, title]) => {
@@ -1095,7 +1115,7 @@
           if (a.add_n) acts.append(btn('Who', () => { who.hidden = !who.hidden; }, 'lnk'));
           const applyMsg = el('p', '', [], 'hint');
           const ask = sure('This changes Canvas (' + r.host + '). It adds ' + a.add_n + ' student(s) to the extensions override of this assignment, through its edit form: the close date moves later by that override\u2019s days, the due date is not touched. What it saves is read back and recorded so it can be undone.', 'Yes, apply', async () => {
-            ask.hide(); applyMsg.textContent = 'Applying\u2026 this takes about a minute. Keep this tab open.';
+            ask.hide(); applyMsg.textContent = 'Applying\u2026 about ' + Math.max(1, Math.round(a.add_n * 3.2 / 60)) + ' minute(s): each student is typed into the form, then it saves and reads back. Keep this tab open.';
             const s = await call('ext_apply', {assignment_id: a.id, confirm: 'apply'});
             if (!s || !s.ok) { applyMsg.textContent = (s && s.message) || 'Could not start.'; return; }
             watchJob(applyMsg);
@@ -1103,7 +1123,7 @@
           if (a.add_n && r.can_write && !a.new_override && a.state.startsWith('included')) acts.append(btn('Apply\u2026', () => ask.show(), 'lnk'));
           else if (a.add_n && !r.can_write) acts.append(el('span', 'Writing is off for ' + r.host, [], 'sb'));
           const row = el('div', '', [el('div', '', [assignLink(a)], 'nm'),
-            el('div', '', [courseLink(a), document.createTextNode(' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' already named' : '')))], 'sb'),
+            el('div', '', [courseLink(a), document.createTextNode(' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' named' : '') + (a.state.startsWith('included') && a.named >= a.entitled_here ? ' \u00b7 up to date' : '')))], 'sb'),
             acts, who, applyMsg, ask.box], 'xr');
           parts.push(row);
         });
@@ -1153,7 +1173,6 @@
       msgEl.textContent = 'Still running; check the Sync log.';
     }
     const navExt = btn('Extensions', () => { setView('extensions'); loadExt(); }, '');
-    const navWork = btn('Sync', () => setView('work'), '');
     const navAdmin = btn('Admin', () => { setView('admin'); setTimeout(() => asearch.focus(), 0); }, '');
     const navAssign = btn('Assignments', () => { setView('assignments'); setTimeout(() => xsearch.focus(), 0); searchAssignments(); }, '');
     const navStudents = btn('Students', () => { setView('students'); setTimeout(() => ssearch.focus(), 0); searchStudents(); }, '');
@@ -1179,9 +1198,25 @@
         + (rate ? rate.toFixed(rate < 10 ? 1 : 0) + '/min \u00b7 about ' + dur((p.total - p.done) / rate * 60) + ' left \u00b7 ' + dur(p.elapsed) + ' elapsed'
                 : (p.total ? 'working out the rate \u00b7 ' : 'working \u00b7 ') + dur(p.elapsed) + ' elapsed');
     };
-    const nav = el('div', '', [navFind, navStudents, navAssign, navExt, navAdmin, navWork], 'nav');
+    const nav = el('div', '', [navFind, navStudents, navAssign, navExt, navAdmin], 'nav');
+    // year groups: one filter for Courses, Students, Assignments, submissions and Extensions (the year comes from the course code)
+    const yearBtns = {};
+    const yearBar = el('div', '', [['', 'All'], ['1', 'Year 1'], ['2', 'Year 2'], ['3', 'Year 3'], ['m', 'Masters']].map(([k, t]) => {
+      const b = btn(t, () => setYear(k), '');
+      b.setAttribute('aria-pressed', 'false'); yearBtns[k] = b; return b;
+    }), 'years');
+    yearBar.setAttribute('role', 'group'); yearBar.setAttribute('aria-label', 'Year group');
+    const paintYear = () => Object.keys(yearBtns).forEach(k => { yearBtns[k].classList.toggle('on', k === curYear); yearBtns[k].setAttribute('aria-pressed', k === curYear ? 'true' : 'false'); });
+    const setYear = async (k) => {
+      const r = await call('view', {year: k});
+      curYear = r ? r.year : k; paintYear();
+      call('courses').then(applyCourses); searchStudents(); searchAssignments(); showSMeta();
+      if (view === 'extensions') loadExt();
+      if (cur) paintAssignment();
+    };
+    setTimeout(() => call('view').then(r => { if (r) { curYear = r.year; paintYear(); showSMeta(); } }), 0);
 
-    const box = el('div', '', [bar, nav, prog, landing, find, studentsView, assignView, adminView, settingsView, extView, work], 'box');
+    const box = el('div', '', [bar, nav, yearBar, prog, landing, find, studentsView, assignView, adminView, settingsView, extView, work], 'box');
     root.appendChild(box);
 
     let full = sessionStorage.getItem('audit_full') === '1';
@@ -1207,13 +1242,14 @@
       assignView.hidden = !(open && v === 'assignments');
       work.hidden = !(open && v === 'work');
       nav.hidden = !(open && v !== 'landing');
+      yearBar.hidden = !(open && ['find', 'students', 'assignments', 'extensions'].includes(v));
       if (!open) prog.hidden = true;
       navAdmin.hidden = !accounts.length;
       navFind.classList.toggle('on', v === 'find');
       navAdmin.classList.toggle('on', v === 'admin');
       navStudents.classList.toggle('on', v === 'students');
       navAssign.classList.toggle('on', v === 'assignments');
-      navWork.classList.toggle('on', v === 'work');
+      syncTab.classList.toggle('on', v === 'work');
       arrow.textContent = open ? '\u00bb' : '\u00ab';
       bar.title = open ? 'Fold the panel' : 'Open Lighthouse';
       // push the page left so the sidebar never covers Canvas content

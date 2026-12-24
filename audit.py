@@ -298,6 +298,7 @@ SUBS_SKIP_ANONYMOUS = True                           # anonymously marked assign
 ONE = {"course": "", "assignment": ""}               # the assignment a single read was asked for
 STUDENT_MAX_SCROLLS = 60          # People page scrolls per course (50 people each)
 STUDENTS_MAX_AGE = 24 * 3600      # a course read more recently than this is not read again
+STUDENTS_READ_V = 2               # bump when the People reader changes: courses read by an older reader are read again
 ADMIN_MAX_PAGES = 100             # admin search pages read per account and search word (15 courses a page)
 
 
@@ -519,6 +520,90 @@ def scope_text(scope):
     return " and ".join(parts) or "all courses"
 
 
+# ---- year groups (owner's request, 2026-12-24) --------------------------------------------------------------------
+# The year group comes from the course code: BIOS1xx / LIFE1xx is Year 1, 2xx Year 2, 3xx Year 3, 4xx and up Masters.
+# A student's year is the year of the courses they are enrolled on in the current term (the limit's term, else the newest
+# term seen). It is a view filter, not part of the limit: Sync keeps reading everything inside the limit.
+YEARS = (("1", "Year 1"), ("2", "Year 2"), ("3", "Year 3"), ("m", "Masters"))
+VIEW = {"year": ""}
+VIEW_FILE = DATA / "view.json"
+RE_LEVEL = re.compile(r"[A-Za-z]{3,6}(\d)\d{2}(?!\d)")
+_YEAR_CACHE = {"key": None, "map": {}}
+
+
+def year_group(name):
+    """'1', '2', '3' or 'm' from the course code (first digit of the number), '' when there is none."""
+    m = RE_LEVEL.search(course_code(name))
+    d = int(m.group(1)) if m else 0
+    return "" if d == 0 else str(d) if d <= 3 else "m"
+
+
+def year_label(y):
+    return dict(YEARS).get(y, "")
+
+
+def clean_year(v):
+    v = str(v or "").strip().lower()
+    return v if v in dict(YEARS) else ""
+
+
+def load_view():
+    try:
+        y = clean_year(json.loads(VIEW_FILE.read_text(encoding="utf-8")).get("year"))
+    except (OSError, ValueError, AttributeError):
+        y = ""
+    with LOCK:
+        VIEW["year"] = y
+
+
+def set_year(v):
+    y = clean_year(v)
+    with LOCK:
+        VIEW["year"] = y
+    DATA.mkdir(exist_ok=True)
+    VIEW_FILE.write_text(json.dumps({"year": y}), encoding="utf-8")
+    return y
+
+
+def year_courses(courses, year=None):
+    """The courses of one year group (the saved one by default); all of them when no year is chosen."""
+    y = VIEW["year"] if year is None else year
+    return [c for c in courses if year_group(c.get("name", "")) == y] if y else list(courses)
+
+
+def student_years():
+    """{canvas user id: {'1', ...}}: the year groups of the courses each student is enrolled on in the current term."""
+    with LOCK:
+        key = (STUDENTS["version"], tuple(SCOPE["terms"]), len(COURSES["list"]), len(COURSES["admin"]))
+        if _YEAR_CACHE["key"] == key:
+            return _YEAR_CACHE["map"]
+        known = {c["id"]: c for c in COURSES["list"] + COURSES["admin"]}
+        if SCOPE["terms"]:
+            now = [t.replace("-", "").lower() for t in SCOPE["terms"]]
+        else:
+            seen = [t for c in known.values() for t in RE_YEAR.findall(c.get("name", ""))]
+            now = [max(seen)] if seen else []
+        cy = {}
+        for cid, c in known.items():
+            when = (" ".join(RE_YEAR.findall(c.get("name", ""))) + " " + c.get("term", "")).replace("-", "").lower()
+            y = year_group(c.get("name", ""))
+            if y and (not now or any(t in when for t in now)):
+                cy[cid] = y
+        out = {}
+        for cid, v in STUDENTS["courses"].items():
+            if cid in cy:
+                for st in v.get("students") or []:
+                    out.setdefault(st["id"], set()).add(cy[cid])
+        _YEAR_CACHE.update(key=key, map=out)
+        return out
+
+
+def year_payload():
+    with LOCK:
+        y = VIEW["year"]
+    return {"year": y, "years": [{"key": k, "label": l} for k, l in YEARS]}
+
+
 def load_scope():
     try:
         scope = clean_scope(json.loads(SCOPE_FILE.read_text(encoding="utf-8")))
@@ -579,6 +664,15 @@ def load_courses():
         pass
 
 
+def courses_view():
+    """courses_payload for the sidebar: the same, narrowed to the chosen year group. Sync and the readers use courses_payload."""
+    p = courses_payload()
+    p["year"] = VIEW["year"]
+    if VIEW["year"]:
+        p["list"] = year_courses(p["list"])
+    return p
+
+
 def courses_payload():
     """What the sidebar sees: the courses inside the saved scope, plus how many there are in all."""
     with LOCK:
@@ -630,8 +724,8 @@ def build_index(courses):
     return idx
 
 
-def find_students(index, query, limit=30):
-    """Students whose number contains the digits typed, or whose name contains every word typed."""
+def find_students(index, query, limit=30, keep=None):
+    """Students whose number contains the digits typed, or whose name contains every word typed (and pass `keep`, if given)."""
     q = (query or "").strip().lower()
     if not q:
         return []
@@ -639,6 +733,8 @@ def find_students(index, query, limit=30):
     words = q.split()
     hits = []
     for e in index.values():
+        if keep and not keep(e):
+            continue
         if digits.isdigit():
             if digits in e["number"]:
                 hits.append((0 if e["number"].startswith(digits) else 1, e["name"].lower(), e))
@@ -655,8 +751,15 @@ def students_payload(query=""):
         index, n_courses = STUDENTS["by_id"], len(STUDENTS["courses"])
         p = {"people": len(index), "read_courses": n_courses, "updated": STUDENTS["updated"],
              "reading": STUDENTS["reading"], "note": STUDENTS["note"], "version": STUDENTS["version"]}
-        hits = find_students(index, query)
-    p["hits"] = [{"id": e["id"], "name": e["name"], "number": e["number"], "courses": len(e["courses"])} for e in hits]
+        y = VIEW["year"]
+    sy = student_years()
+    with LOCK:
+        hits = find_students(index, query, keep=(lambda e: y in sy.get(e["id"], ())) if y else None)
+    if y:
+        p["people"] = sum(1 for e in index.values() if y in sy.get(e["id"], ()))
+        p["year"] = y
+    p["hits"] = [{"id": e["id"], "name": e["name"], "number": e["number"], "courses": len(e["courses"]),
+                  "years": ", ".join(year_label(k) for k, _ in YEARS if k in sy.get(e["id"], ()))} for e in hits]
     return p
 
 
@@ -671,7 +774,8 @@ def student_detail(sid):
     if not e:
         return None
     courses = [{"id": cid, "name": known.get(cid, {}).get("name", f"Course {cid}"),
-                "term": known.get(cid, {}).get("term", ""), "section": sections.get(cid, "")}
+                "term": known.get(cid, {}).get("term", ""), "section": sections.get(cid, ""),
+                "group": year_label(year_group(known.get(cid, {}).get("name", "")))}
                for cid in e["courses"]]
     extensions, swept = [], RESULTS.exists()
     if swept:
@@ -681,8 +785,9 @@ def student_detail(sid):
                     extensions.append({k: r[k] for k in ("course_id", "assignment_id", "course_name", "assignment_title",
                                                           "base_due", "due",
                                                           "due_days", "lock_days", "shared_with", "is_extension")})
+    sy = student_years().get(sid, set())
     return {"id": sid, "name": e["name"], "number": e["number"], "sis": e["sis"], "courses": courses,
-            "extensions": extensions, "swept": swept}
+            "extensions": extensions, "swept": swept, "years": [year_label(k) for k, _ in YEARS if k in sy]}
 
 
 def load_students():
@@ -712,8 +817,14 @@ def read_course_students(rd, tab, cid):
     except Exception:
         return []
     rows = 0
+    try:
+        tab.mouse.move(600, 400)                            # over the content, not the header
+    except Exception:
+        pass
     for _ in range(STUDENT_MAX_SCROLLS):
         tab.mouse.wheel(0, 30000)
+        # Canvas's drawer layout scrolls inside #drawer-layout-content, which a wheel can miss: scroll it directly too
+        tab.evaluate("() => { for (const e of [document.scrollingElement, document.querySelector('#drawer-layout-content')]) if (e) e.scrollTop = e.scrollHeight; }")
         tab.wait_for_timeout(900)
         n = tab.eval_on_selector_all("#content tbody tr", "e => e.length")
         if n == rows:
@@ -734,7 +845,7 @@ def read_students(rd):
             return log("Set a limit first (Courses tab), so only the courses you care about are read.")
         courses = courses_payload()["list"]
         with LOCK:
-            todo = [c for c in courses if not (STUDENTS["courses"].get(c["id"]) and time.time() - STUDENTS["courses"][c["id"]]["read"] < STUDENTS_MAX_AGE)]
+            todo = [c for c in courses if not (STUDENTS["courses"].get(c["id"]) and STUDENTS["courses"][c["id"]].get("v") == STUDENTS_READ_V and time.time() - STUDENTS["courses"][c["id"]]["read"] < STUDENTS_MAX_AGE)]
         log(f"Reading the students of {len(todo)} courses ({len(courses) - len(todo)} read in the last day are skipped).")
         log("Method: each course's People page is rendered in a spare tab and scrolled to the end (50 people a load).")
         progress_start("Reading students", len(todo))
@@ -755,7 +866,7 @@ def read_students(rd):
                     progress_done()
                     continue
                 with LOCK:
-                    STUDENTS["courses"][course["id"]] = {"read": time.time(), "students": studs}
+                    STUDENTS["courses"][course["id"]] = {"read": time.time(), "v": STUDENTS_READ_V, "students": studs}
                     STUDENTS["by_id"] = build_index({c: v["students"] for c, v in STUDENTS["courses"].items()})
                     STUDENTS.update(updated=time.time(), version=STUDENTS["version"] + 1)
                 done += 1
@@ -984,7 +1095,7 @@ def find_assignments(query="", limit=ASSIGN_HITS, now=None):
     coming deadlines first (soonest first), then past ones (latest first), then those with several dates and none of their own."""
     words = query.lower().split()
     now = now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
-    courses = {c["id"]: c["name"] for c in courses_payload()["list"]}
+    courses = {c["id"]: c["name"] for c in year_courses(courses_payload()["list"])}
     with LOCK:
         stored = {cid: v["assignments"] for cid, v in ASSIGN["courses"].items() if cid in courses}
     total, upcoming, past, rest = 0, [], [], []
@@ -1321,7 +1432,9 @@ def submissions_payload(arg):
     p = {"entry": entry, "reading": reading, "note": note, "version": version, "hits": [], "matches": 0}
     data = load_submissions_file(aid) if entry else None
     if data:
-        subs = [x for x in data["submissions"] if all(w in f"{x['name']} {x['number']} {x['grade']} {grader_text(x)}".lower() for w in words)]
+        y, sy = VIEW["year"], student_years()
+        subs = [x for x in data["submissions"] if all(w in f"{x['name']} {x['number']} {x['grade']} {grader_text(x)}".lower() for w in words)
+                and (not y or y in sy.get(str(x.get("user_id") or ""), ()))]
         subs.sort(key=lambda x: (x["name"].lower(), x["id"]))
         p["matches"] = len(subs)
         p["hits"] = [{"id": x["id"], "name": x["name"], "number": x["number"], "grade": x["grade"], "score": x["score"],
@@ -1572,18 +1685,22 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
 def extension_plan(arg=None):
     """The preview from what the last Sync read (extensions, assignments and students) for the courses inside the limit. Read-only."""
     ids = {c["id"]: c for c in courses_payload()["list"]}
+    y = VIEW["year"]
+    sy = student_years() if y else {}
+    shown = {c["id"] for c in year_courses(ids.values())}          # only these courses' assignments are planned
     with LOCK:
-        asg = {cid: {"name": ids[cid]["name"], "assignments": list(v.get("assignments") or [])} for cid, v in ASSIGN["courses"].items() if cid in ids}
-        enrolled = {cid: list(v.get("students") or []) for cid, v in STUDENTS["courses"].items() if cid in ids}
+        asg = {cid: {"name": ids[cid]["name"], "assignments": list(v.get("assignments") or [])} for cid, v in ASSIGN["courses"].items() if cid in shown}
+        enrolled = {cid: [s for s in (v.get("students") or []) if not y or y in sy.get(s["id"], ())] for cid, v in STUDENTS["courses"].items() if cid in shown}
         a_up, s_up = ASSIGN["updated"], STUDENTS["updated"]
     rows = []
-    if RESULTS.exists():
+    if RESULTS.exists():            # entitlement is read from every course in the limit, then narrowed to the year's students
         with RESULTS.open(newline="", encoding="utf-8") as f:
-            rows = [r for r in csv.DictReader(f) if r.get("course_id") in ids]
+            rows = [r for r in csv.DictReader(f) if r.get("course_id") in ids and (not y or y in sy.get(str(r.get("student_canvas_id")), ()))]
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
     plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now)
     plan["read"] = {"extensions": RESULTS.stat().st_mtime if RESULTS.exists() else 0, "assignments": a_up, "students": s_up}
     plan["courses"] = len(asg)
+    plan["year"] = y
     plan["host"] = SITE["host"]
     plan["can_write"] = writes_allowed(SITE["host"])
     return plan
@@ -1702,6 +1819,7 @@ def pick_students(tab, card, todo, entry, res):
         if STOP.is_set():
             return False
         n0 = card.locator(TAG_SEL).count()
+        inp.evaluate("e => e.scrollIntoView({block: 'start'})")     # the card grows with every tag: keep the box (and its dropdown) clear of a fixed banner at the bottom
         inp.click()
         inp.press_sequentially(t["number"], delay=60)
         opt = None
@@ -1714,7 +1832,11 @@ def pick_students(tab, card, todo, entry, res):
             res["skipped"] += 1
             inp.fill("")
             continue
-        opt.click()
+        try:
+            opt.click(timeout=8000)
+        except Exception:                                    # something fixed on the page covers the option: choose it with the keyboard instead
+            inp.press("ArrowDown")
+            inp.press("Enter")
         tab.wait_for_timeout(700)
         if card.locator(TAG_SEL).count() == n0 + 1:
             entry["added"].append(str(t["id"]))
@@ -1749,14 +1871,16 @@ def edit_form(tab, base, cid, aid):
 
 def save_form(tab):
     tab.locator("button[type=submit]", has_text="Save").first.click()
-    tab.wait_for_url(lambda u: "/edit" not in u, timeout=60000)
+    tab.wait_for_url(lambda u: "/edit" not in u, timeout=180000)       # a large override can take a while to save
     tab.wait_for_timeout(2000)
 
 
 def target_card(tab, env, idx):
-    """The card of the override at idx: the one whose number of tags is that override's number of students (refuse if unsure)."""
+    """The card of the override at idx: not an "Everyone" card, and the one whose number of tags is that override's number of students (refuse if unsure)."""
     n = len(env["ASSIGNMENT_OVERRIDES"][idx].get("student_ids") or [])
-    cards = [c for c in tab.locator(CARD_SEL).all() if c.locator(TAG_SEL).count() == n and c.locator("input[data-testid='assignee_selector']").count()]
+    cards = [c for c in tab.locator(CARD_SEL).all()
+             if c.locator(TAG_SEL).count() == n and c.locator("input[data-testid='assignee_selector']").count()
+             and "Everyone" not in c.inner_text()]        # the "Everyone" / "Everyone else" card also shows a tag
     return cards[0] if len(cards) == 1 else None
 
 
@@ -1777,6 +1901,7 @@ def apply_extension(rd, aid):
         return done("the preview no longer shows anything to add to that assignment.")
     todo = [t for t in row["add_all"] if t["number"]]
     res["skipped"] = row["add_n"] - len(todo)
+    log(f"Extensions: applying {len(todo)} student(s) to one assignment through its edit form (about {max(1, round(len(todo) * 3.2 / 60))} minute(s)). Stop works between students.")
     tab = rd.page.context.new_page()
     try:
         env = edit_form(tab, rd.base, row["course_id"], aid)
@@ -2287,10 +2412,14 @@ def install_panel(ctx, base):
         if op in ("courses", "refresh"):
             if want_courses(force=(op == "refresh")):
                 CMDS.put(("courses", source["page"]))
-            return courses_payload()
+            return courses_view()
         if op == "scope":
             set_scope(arg)
-            return courses_payload()
+            return courses_view()
+        if op == "view":
+            if isinstance(arg, dict) and "year" in arg:
+                set_year(arg["year"])
+            return year_payload()
         if op == "students":
             return students_payload(arg if isinstance(arg, str) else "")
         if op == "student":
@@ -2399,7 +2528,7 @@ def install_panel(ctx, base):
                 CMDS.put(("admin", source["page"]))
             else:
                 log("Busy: wait for the current task or press Stop.")
-            return courses_payload()
+            return courses_view()
         if op in COMMANDS:
             if BUSY.is_set():
                 log("Busy: wait for the current task or press Stop.")
@@ -2631,6 +2760,7 @@ def main():
     PROFILE.mkdir(parents=True, exist_ok=True)
     load_courses()
     load_scope()
+    load_view()
     load_students()
     load_assignments()
     load_submissions_index()
@@ -2669,14 +2799,32 @@ def main():
 
         front = lambda: [PANEL_FILE, *sorted(ASSETS.glob("*"))]
         seen_front, seen_back, ticks, again = stamps(front()), stamps([Path(__file__)]), 0, False
+        no_tab_since = 0
         try:
             while True:
                 try:
                     cmd, tab = CMDS.get_nowait()
                 except queue.Empty:
-                    if not ctx.pages:
-                        raise RuntimeError("no window")
-                    ctx.pages[0].wait_for_timeout(300)   # also keeps the browser connection serviced
+                    live = [pg for pg in ctx.pages if not pg.is_closed()]
+                    if not live:
+                        # dev mode owns no browser: Chrome may be between tabs, so give it two minutes to show one again
+                        if not dev or (ctx.browser is not None and not ctx.browser.is_connected()):
+                            raise RuntimeError("no window")
+                        no_tab_since = no_tab_since or time.time()
+                        if time.time() - no_tab_since > 120:
+                            raise RuntimeError("no window for two minutes")
+                        time.sleep(0.5)
+                        continue
+                    no_tab_since = 0
+                    try:
+                        live[0].wait_for_timeout(300)   # also keeps the browser connection serviced
+                    except Exception:
+                        # that tab closed or navigated under us (a spare tab from a read, say): quit only if the browser itself is gone
+                        if not dev and not [pg for pg in ctx.pages if not pg.is_closed()]:
+                            raise
+                        if dev and ctx.browser is not None and not ctx.browser.is_connected():
+                            raise
+                        time.sleep(0.3)
                     ticks += 1
                     if dev and ticks % 3 == 0:
                         now = stamps(front())
@@ -2700,8 +2848,14 @@ def main():
                     log(f"Error: {e}")
                 finally:
                     BUSY.clear()
-        except Exception:
-            log("Browser window closed. Exiting.")
+        except Exception as e:
+            why = f"{type(e).__name__}: {str(e).splitlines()[0][:120] if str(e) else 'no detail'}"
+            if dev and cdp_up():
+                # Chrome is still running: only our connection to it dropped, so reconnect (the supervisor restarts this program)
+                log(f"Lost the connection to Chrome ({why}); Chrome is still open, reconnecting.")
+                time.sleep(2)
+                sys.exit(RESTART)
+            log(f"Browser window closed ({why}). Exiting.")
         if again and not dev:
             try:
                 ctx.close()

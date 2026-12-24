@@ -1,4 +1,5 @@
 import csv
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -564,6 +565,42 @@ class Tests(unittest.TestCase):
         self.assertEqual(audit.account_links(links),
                          [{"id": "409", "name": "School of Biosciences"},
                           {"id": "502", "name": "School of Life Sciences 201617"}])
+
+    def test_year_groups(self):
+        g = audit.year_group
+        self.assertEqual([g("202627-BIOS101 - Cells"), g("202627-BIOS203 - X"), g("202627-BIOS399 - X"), g("202627-BIOS410 - X"), g("(VITAL) - 202627-LIFE714 - X")],
+                         ["1", "2", "3", "m", "m"])
+        self.assertEqual([g("202627-LIFE101 - X"), g("202627-LIFE207 - X"), g("No code at all"), g("202627-BIOS001 - X")], ["1", "2", "", ""])
+        self.assertEqual(audit.clean_year("M"), "m")
+        self.assertEqual(audit.clean_year("9"), "")
+        self.assertEqual(audit.clean_year(None), "")
+
+    def test_year_filter_students_and_courses(self):
+        old = (dict(audit.COURSES), dict(audit.SCOPE), dict(audit.STUDENTS), dict(audit.VIEW))
+        try:
+            cs = [{"id": "1", "name": "202627-BIOS101 - A", "term": ""}, {"id": "2", "name": "202627-BIOS203 - B", "term": ""},
+                  {"id": "3", "name": "202526-BIOS203 - C", "term": ""}]
+            st = lambda i: {"id": i, "name": "N" + i, "sis": "", "number": "", "role": "Student"}
+            audit.COURSES.update(list=cs, admin=[])
+            audit.SCOPE.update(codes=[], terms=[])
+            courses = {"1": {"students": [st("a"), st("b")]}, "2": {"students": [st("b"), st("c")]}, "3": {"students": [st("d")]}}
+            audit.STUDENTS.update(courses=courses, by_id=audit.build_index({k: v["students"] for k, v in courses.items()}), version=77)
+            sy = audit.student_years()
+            self.assertEqual({k: sorted(v) for k, v in sy.items()}, {"a": ["1"], "b": ["1", "2"], "c": ["2"]})   # d is only on last year's course
+            keep, audit.VIEW_FILE = audit.VIEW_FILE, Path(tempfile.mkdtemp()) / "v.json"
+            try:
+                self.assertEqual(audit.set_year("2"), "2")
+                self.assertEqual([c["id"] for c in audit.courses_view()["list"]], ["2", "3"])
+                self.assertEqual(sorted(h["id"] for h in audit.students_payload("n")["hits"]), ["b", "c"])
+                self.assertEqual(audit.students_payload("n")["people"], 2)
+                self.assertEqual(audit.set_year("junk"), "")
+                self.assertEqual(len(audit.students_payload("n")["hits"]), 4)
+            finally:
+                audit.VIEW_FILE = keep
+        finally:
+            audit.COURSES.clear(); audit.COURSES.update(old[0]); audit.SCOPE.clear(); audit.SCOPE.update(old[1])
+            audit.STUDENTS.clear(); audit.STUDENTS.update(old[2]); audit.VIEW.clear(); audit.VIEW.update(old[3])
+            audit._YEAR_CACHE.update(key=None, map={})
 
     def test_course_year(self):
         self.assertEqual(audit.course_year("202122-PSYC130 - X", ""), 2021)
