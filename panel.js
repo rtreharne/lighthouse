@@ -477,11 +477,25 @@
       if (r && r.days) daysBox.value = r.days;
     }, 'btn small');
     callS('ext_days').then(r => { if (r && r.days) daysBox.value = r.days; });
+    const minBox = el('input', '', [], 'limitbox');
+    minBox.type = 'number'; minBox.min = '1'; minBox.max = '50'; minBox.value = '3';
+    minBox.setAttribute('aria-label', 'Smallest override that counts, in students');
+    ['keydown', 'keyup', 'keypress'].forEach(k => minBox.addEventListener(k, (ev) => ev.stopPropagation()));
+    const minMsg = el('p', '', [], 'hint');
+    const minB = btn('Save', async () => {
+      const r = await callS('ext_min', {n: minBox.value});
+      minMsg.textContent = r && r.n ? 'Saved: ' + r.n + ' students.' : ((r && r.error) || 'Could not save.');
+      if (r && r.n) minBox.value = r.n;
+    }, 'btn small');
+    callS('ext_min').then(r => { if (r && r.n) minBox.value = r.n; });
     const settingsView = el('div', '', [
       el('p', 'Settings', [], 'eyebrow'),
       el('p', 'Default extension', [], 'alab'),
       el('p', 'How many days later an extension moves the close date. The due date is never changed.', [], 'hint'),
       el('div', '', [daysBox, el('span', 'days'), daysB], 'daysrow'), daysMsg,
+      el('p', 'One-off overrides', [], 'alab'),
+      el('p', 'An override that names fewer students than this is treated as a one-off for a single student: it does not make that student entitled, and it does not make an assignment count as extended. A student with one-offs on two or more assignments still counts.', [], 'hint'),
+      el('div', '', [minBox, el('span', 'students or more'), minB], 'daysrow'), minMsg,
       el('p', 'Canvas site', [], 'alab'),
       el('p', 'Lighthouse works only on the Canvas site below. Use a test or beta copy of Canvas while you try things out.', [], 'hint'),
       urlBox, el('p', '', [switchB], 'row'), urlMsg, switchAsk.box,
@@ -1132,6 +1146,11 @@
         parts.push(section('Entitled students (' + r.entitled + ')'));
         r.students.forEach(s => parts.push(el('div', '', [el('div', (s.name || 'Student ' + s.id) + (s.number ? '  ' + s.number : ''), [], 'nm'),
           el('div', s.days + ' days \u00b7 on ' + s.seen_on + ' extension' + (s.seen_on === 1 ? '' : 's') + (s.enrolled_in ? ' \u00b7 enrolled in ' + s.enrolled_in : ' \u00b7 not in these courses') + (s.to_add ? ' \u00b7 ' + s.to_add + ' to add' : ''), [], 'sb')], 'xr')));
+      }
+      if (r.ignored_n) {
+        parts.push(section('Ignored: look like one-offs (' + r.ignored_n + ')'));
+        parts.push(el('p', 'Named only on an override of fewer than ' + r.min_override + ' students, on a single assignment. They are not entitled and nothing will be added for them. Change the size in Settings.', [], 'hint'));
+        r.ignored.forEach(s => parts.push(el('div', '', [el('div', (s.name || 'Student ' + s.id) + (s.number ? '  ' + s.number : ''), [], 'nm')], 'xr')));
       }
       const lg = await call('ext_log');
       if (lg && lg.entries && lg.entries.length) {

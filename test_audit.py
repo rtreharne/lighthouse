@@ -602,6 +602,65 @@ class Tests(unittest.TestCase):
             audit.STUDENTS.clear(); audit.STUDENTS.update(old[2]); audit.VIEW.clear(); audit.VIEW.update(old[3])
             audit._YEAR_CACHE.update(key=None, map={})
 
+    def test_log_updates_the_preview_rows(self):
+        base = [{"course_id": "1", "assignment_id": "7", "student_canvas_id": "a", "lock_days": "7"}]
+        applied = {"status": "applied", "when": 200, "assignment_id": "7", "course_id": "1", "added": ["b", "c"], "prior_dates": {"due_at": "2027-01-11T11:00:00+00:00"}}
+        rows = audit.apply_log_to_rows(base, [applied], 100, 7)                          # applied after the read: counted
+        self.assertEqual(sorted(r["student_canvas_id"] for r in rows), ["a", "b", "c"])
+        self.assertEqual(len(audit.apply_log_to_rows(base, [applied], 300, 7)), 1)       # the read is newer: already in the rows
+        into = dict(applied, override_index=0, prior=[{"student_ids": ["z"]}])           # added to an override that already held z
+        self.assertEqual(sorted(r["student_canvas_id"] for r in audit.apply_log_to_rows(base, [into], 100, 7)), ["a", "b", "c", "z"])
+        before = dict(applied, status="undone", when=50, undone_at=200, added=["a"])      # applied before the read, undone after it
+        self.assertEqual(audit.apply_log_to_rows(base, [before], 100, 7), [])
+        self.assertEqual(len(audit.apply_log_to_rows(base, [dict(applied, status="undone", undone_at=250)], 100, 7)), 1)   # applied and undone after the read: nothing to do
+        self.assertEqual(len(audit.apply_log_to_rows(base, [dict(applied, status="planned")], 100, 7)), 1)
+
+    def test_ad_hoc_overrides_are_ignored(self):
+        def row(aid, sid, size, lock=7):
+            return {"student_canvas_id": sid, "assignment_id": aid, "course_id": "1", "lock_days": str(lock), "due_days": "0", "base_due": "", "shared_with": str(size)}
+        courses = {"1": {"name": "202627-BIOS1 - Course", "assignments": [
+            {"id": "10", "title": "Has the cohort override", "due": "2999-01-01T10:00:00Z", "multi": False},
+            {"id": "11", "title": "Only an ad hoc one", "due": "2999-02-01T10:00:00Z", "multi": False},
+            {"id": "12", "title": "Another", "due": "2999-03-01T10:00:00Z", "multi": False}]}}
+        enrolled = {"1": [{"id": i, "name": "S" + i, "number": "9" + i} for i in ("1", "2", "3", "4", "5")]}
+        cohort = [row("10", "1", 3), row("10", "2", 3), row("10", "3", 3)]
+        adhoc = [row("11", "4", 1)]                                   # one student, one assignment, nothing else
+        p = audit.extension_plan_from(cohort + adhoc, courses, enrolled, {}, 7, "2026-12-19T12:00", 3)
+        self.assertEqual(p["entitled"], 3)                            # s4 is ignored
+        self.assertEqual([x["id"] for x in p["ignored"]], ["4"])
+        states = {r["id"]: r["state"] for r in p["assignments"]}
+        self.assertEqual((states["10"], states["11"], states["12"]), ("included", "exempt", "exempt"))   # the ad hoc override does not make 11 included
+        self.assertEqual(next(r for r in p["assignments"] if r["id"] == "10")["add_n"], 0)
+        # with no minimum the old behaviour: s4 is entitled and assignment 11 is included
+        q = audit.extension_plan_from(cohort + adhoc, courses, enrolled, {}, 7, "2026-12-19T12:00", 1)
+        self.assertEqual(q["entitled"], 4)
+        self.assertEqual({r["id"]: r["state"] for r in q["assignments"]}["11"], "included")
+        # the repeat rule: the same student on small overrides of two assignments counts as having a plan
+        r2 = audit.extension_plan_from(cohort + adhoc + [row("12", "4", 1)], courses, enrolled, {}, 7, "2026-12-19T12:00", 3)
+        self.assertEqual(r2["entitled"], 4)
+        self.assertEqual(r2["ignored"], [])
+        # a student ad hoc on an assignment is not added to its cohort override again when entitled
+        both = audit.extension_plan_from(cohort + [row("10", "5", 1)] + [row("12", "5", 1), row("11", "5", 1)], courses, enrolled, {}, 7, "2026-12-19T12:00", 3)
+        self.assertEqual(next(r for r in both["assignments"] if r["id"] == "10")["add_n"], 0)       # s5 already has an extension on 10
+        env = lambda ovs: {"ASSIGNMENT": {"lock_at": "2027-01-18T11:00:00+00:00"}, "ASSIGNMENT_OVERRIDES": ovs}
+        big = {"student_ids": ["1", "2", "3"], "lock_at": "2027-01-25T11:00:00+00:00"}
+        one = {"student_ids": ["9"], "lock_at": "2027-01-30T11:00:00+00:00"}
+        self.assertIsNone(audit.pick_extension_override(env([big, one])))                          # two overrides: refused when every size counts
+        self.assertEqual(audit.pick_extension_override(env([one, big]), 3), 1)                    # the ad hoc one is ignored
+
+    def test_min_override_setting(self):
+        old = audit.SETTINGS_FILE
+        try:
+            audit.SETTINGS_FILE = Path(tempfile.mkdtemp()) / "settings.json"
+            self.assertEqual(audit.min_override(), 3)
+            self.assertEqual(audit.set_min_override({"n": 5}), {"n": 5})
+            self.assertEqual(audit.min_override(), 5)
+            self.assertIn("error", audit.set_min_override({"n": 0}))
+            self.assertIn("error", audit.set_min_override("x"))
+            self.assertEqual(audit.min_override(), 5)
+        finally:
+            audit.SETTINGS_FILE = old
+
     def test_course_year(self):
         self.assertEqual(audit.course_year("202122-PSYC130 - X", ""), 2021)
         self.assertEqual(audit.course_year("Room 202530 booking", "2024-25 Academic Year"), 2024)

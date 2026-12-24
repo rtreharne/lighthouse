@@ -1597,6 +1597,28 @@ def set_default_days(arg):
     return {"days": d}
 
 
+MIN_OVERRIDE = 3                      # an override naming fewer students than this is treated as ad hoc (owner's choice, 2026-12-24)
+
+
+def min_override():
+    try:
+        n = int(load_settings().get("min_override", MIN_OVERRIDE))
+    except (TypeError, ValueError):
+        n = MIN_OVERRIDE
+    return n if 1 <= n <= 50 else MIN_OVERRIDE
+
+
+def set_min_override(arg):
+    try:
+        n = int((arg or {}).get("n")) if isinstance(arg, dict) else int(arg)
+    except (TypeError, ValueError):
+        return {"error": "Enter a whole number of students."}
+    if not 1 <= n <= 50:
+        return {"error": "Choose between 1 and 50 students."}
+    save_settings(dict(load_settings(), min_override=n))
+    return {"n": n}
+
+
 def load_exempt():
     try:
         d = json.loads(EXT_FILE.read_text(encoding="utf-8")).get("exempt") or {}
@@ -1621,11 +1643,13 @@ def set_exempt(arg):
     return {"exempt": ex.get(aid)}
 
 
-def extension_plan_from(rows, courses, enrolled, exempt, days, now):
+def extension_plan_from(rows, courses, enrolled, exempt, days, now, min_n=1):
     """rows: results.csv rows; courses: {cid: {"name", "assignments": [{id, title, due, multi}]}}; enrolled: {cid: [{id, name, number}]};
     exempt: manual choices {aid: bool}; now: 'YYYY-MM-DDTHH:MM' UTC. Returns the preview (see extensions_plan)."""
-    named, shifts, moved_due = {}, {}, 0                       # aid -> {student ids}; student id -> [days]
-    base_due = {}
+    # An override naming fewer than min_n students is ad hoc: it neither makes an assignment "included" nor, on its own, a student
+    # entitled. A student on small overrides of two or more assignments still counts (that looks like a plan, not a one-off).
+    named, named_any, moved_due = {}, {}, 0                    # aid -> {student ids} (bulk overrides only / any override)
+    base_due, bulk_shifts, small_shifts, small_on = {}, {}, {}, {}
     for r in rows:
         try:
             lock_days = float(r.get("lock_days") or 0)
@@ -1634,11 +1658,25 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
         if lock_days <= 0:
             continue
         sid, aid = str(r["student_canvas_id"]), str(r["assignment_id"])
-        named.setdefault(aid, set()).add(sid)
-        shifts.setdefault(sid, []).append(round(lock_days))
+        try:
+            size = int(r.get("shared_with") or 0) or 10 ** 6       # unknown size: treated as a bulk override
+        except ValueError:
+            size = 10 ** 6
+        named_any.setdefault(aid, set()).add(sid)
         base_due.setdefault(aid, r.get("base_due") or "")
+        if size >= min_n:
+            named.setdefault(aid, set()).add(sid)
+            bulk_shifts.setdefault(sid, []).append(round(lock_days))
+        else:
+            small_shifts.setdefault(sid, []).append(round(lock_days))
+            small_on.setdefault(sid, set()).add(aid)
         if str(r.get("due_days") or "0") not in ("0", "0.0", ""):
             moved_due += 1
+    shifts = {sid: list(ds) for sid, ds in bulk_shifts.items()}
+    for sid, ds in small_shifts.items():
+        if len(small_on[sid]) >= 2:                              # the repeat rule
+            shifts.setdefault(sid, []).extend(ds)
+    adhoc = sorted(sid for sid in small_shifts if sid not in shifts)
     entitled = {}
     for sid, ds in shifts.items():
         top = max(set(ds), key=lambda d: (ds.count(d), d))        # the number of days they most often get
@@ -1653,7 +1691,8 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
         for a in c["assignments"]:
             aid, due = str(a["id"]), a.get("due") or base_due.get(str(a["id"]), "")
             past = bool(due) and due[:16] < now
-            have = named.get(aid, set())
+            have = named.get(aid, set())                         # on a bulk override here: makes the assignment "included"
+            have_any = named_any.get(aid, set())                 # already extended here by any override: not added again
             manual = exempt.get(aid)
             if past:
                 state = "past"
@@ -1663,7 +1702,7 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
                 state = "included (you)"
             else:
                 state = "included" if have else "exempt"
-            add = sorted(here - have) if state.startswith("included") else []
+            add = sorted(here - have_any) if state.startswith("included") else []
             for sid in add:
                 pending.setdefault(sid, []).append(aid)
             out_rows.append({"course_id": cid, "course": c["name"].split(" - ")[0], "id": aid, "title": a["title"], "due": due, "multi": bool(a.get("multi")),
@@ -1677,9 +1716,37 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now):
                  "to_add": len(pending.get(sid, []))} for sid, e in entitled.items()]
     students.sort(key=lambda s: (-s["to_add"], s["name"] or "~"))
     state_n = {k: sum(1 for r in out_rows if r["state"] == k) for k in order}
-    return {"days": days, "entitled": len(entitled), "entitled_enrolled": sum(1 for s in students if s["enrolled_in"]), "students": students[:300],
+    ignored = [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", "")} for sid in adhoc]
+    ignored.sort(key=lambda s: s["name"] or "~")
+    return {"days": days, "min_override": min_n, "ignored": ignored[:100], "ignored_n": len(ignored), "entitled": len(entitled), "entitled_enrolled": sum(1 for s in students if s["enrolled_in"]), "students": students[:300],
             "assignments": out_rows[:400], "assignments_n": len(out_rows), "states": state_n, "additions": sum(r["add_n"] for r in out_rows),
             "new_overrides": sum(1 for r in out_rows if r["new_override"] and r["add_n"]), "moved_due": moved_due}
+
+
+def apply_log_to_rows(rows, entries, read_at, days):
+    """The last Sync's rows brought up to date with what Lighthouse has changed since: students an Apply added after the read count as
+    named (a row at the default days), and students an Undo removed after the read, from an apply made before it, no longer do."""
+    rows = list(rows)
+    for e in entries:
+        added = [str(i) for i in e.get("added") or []]
+        aid, cid = str(e.get("assignment_id") or ""), str(e.get("course_id") or "")
+        if not (added and aid and cid):
+            continue
+        if e.get("status") in ("applied", "mismatch", "saved") and e.get("when", 0) > read_at:
+            size = str(len(added)) if e.get("created") else ""          # a created override is as big as what it holds; an added-to one is the extensions override
+            if not e.get("created"):                                    # the students already on that override before the apply belong to it too
+                try:
+                    added = added + [str(i) for i in e["prior"][e["override_index"]]["student_ids"] if str(i) not in added]
+                except (KeyError, IndexError, TypeError):
+                    pass
+            mine = set(added)                                           # their older rows describe the override as it was before: replace them
+            rows = [r for r in rows if not (str(r.get("assignment_id")) == aid and str(r.get("student_canvas_id")) in mine)]
+            rows += [{"course_id": cid, "assignment_id": aid, "student_canvas_id": sid, "lock_days": e.get("days") or days, "due_days": "0",
+                      "shared_with": size, "base_due": (e.get("prior_dates") or {}).get("due_at") or ""} for sid in added]
+        elif e.get("status") == "undone" and e.get("undone_at", 0) > read_at >= e.get("when", 0):
+            gone = set(added)
+            rows = [r for r in rows if not (str(r.get("assignment_id")) == aid and str(r.get("student_canvas_id")) in gone)]
+    return rows
 
 
 def extension_plan(arg=None):
@@ -1695,9 +1762,11 @@ def extension_plan(arg=None):
     rows = []
     if RESULTS.exists():            # entitlement is read from every course in the limit, then narrowed to the year's students
         with RESULTS.open(newline="", encoding="utf-8") as f:
-            rows = [r for r in csv.DictReader(f) if r.get("course_id") in ids and (not y or y in sy.get(str(r.get("student_canvas_id")), ()))]
+            rows = [r for r in csv.DictReader(f) if r.get("course_id") in ids]
+    rows = apply_log_to_rows(rows, load_ext_log(), RESULTS.stat().st_mtime if RESULTS.exists() else 0, default_days())
+    rows = [r for r in rows if r.get("course_id") in ids and (not y or y in sy.get(str(r.get("student_canvas_id")), ()))]
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
-    plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now)
+    plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now, min_override())
     plan["read"] = {"extensions": RESULTS.stat().st_mtime if RESULTS.exists() else 0, "assignments": a_up, "students": s_up}
     plan["courses"] = len(asg)
     plan["year"] = y
@@ -1733,12 +1802,12 @@ def _later(base, over):
     return later and days is not None          # a base close date must exist: the extension is measured from it
 
 
-def pick_extension_override(env):
+def pick_extension_override(env, min_n=1):
     """Index of the one individual-student override that closes later than the assignment does (the extensions override),
     or None when there is none or more than one (then nothing is written: the owner decides)."""
     a = env.get("ASSIGNMENT") or {}
     hits = [i for i, o in enumerate(env.get("ASSIGNMENT_OVERRIDES") or [])
-            if o.get("student_ids") and not o.get("unassign_item") and _later(a.get("lock_at"), o.get("lock_at"))]
+            if len(o.get("student_ids") or []) >= min_n and not o.get("unassign_item") and _later(a.get("lock_at"), o.get("lock_at"))]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -1905,7 +1974,7 @@ def apply_extension(rd, aid):
     tab = rd.page.context.new_page()
     try:
         env = edit_form(tab, rd.base, row["course_id"], aid)
-        idx = pick_extension_override(env)
+        idx = pick_extension_override(env, min_override())
         if row["new_override"]:
             if idx is not None:
                 return done("an extensions override exists now; refresh the preview.")
@@ -2035,6 +2104,7 @@ def undo_created(rd, entries, entry, res, done):
         after = override_state(edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"]))
         bad = [] if after == (entry["prior"], entry["prior_dates"]) else ["the page does not match the recorded prior state"]
         entry["status"] = "undo mismatch" if bad else "undone"
+        entry["undone_at"] = time.time()
         save_ext_log(entries)
         res["added"] = len(entry["added"])
         return done("; ".join(bad) if bad else "removed the created override. Read back: matches the state before.", not bad)
@@ -2087,6 +2157,7 @@ def undo_extension(rd, entry_id):
         if after[0] != entry["prior"] or after[1] != entry["prior_dates"]:
             bad = ["the page does not match the recorded prior state"]
         entry["status"] = "undo mismatch" if bad else "undone"
+        entry["undone_at"] = time.time()
         save_ext_log(entries)
         res["added"] = len(entry["added"])
         return done("; ".join(bad) if bad else f"removed {len(entry['added'])} student(s). Read back: matches the state before.", not bad)
@@ -2485,6 +2556,8 @@ def install_panel(ctx, base):
             return set_exempt(arg)
         if op == "ext_days":
             return set_default_days(arg) if arg is not None else {"days": default_days()}
+        if op == "ext_min":
+            return set_min_override(arg) if arg is not None else {"n": min_override()}
         if op == "moderation_note":
             return save_review_note(arg)
         if op == "moderation_redraw":
