@@ -207,13 +207,14 @@ class Tests(unittest.TestCase):
                 {"id": "4", "name": "Cy Short", "login": "x", "sis": "S-12345", "section": "", "role": "Student (Inactive)"}]
         studs = audit.student_rows(rows)
         self.assertEqual([(s["id"], s["name"], s["number"]) for s in studs],
-                         [("1", "Ada Lovelace", "201234567"), ("2", "Bo Tan", "200000001"), ("4", "Cy Short", "")])
+                         [("1", "Lovelace, Ada", "201234567"), ("2", "Tan, Bo", "200000001"), ("4", "Short, Cy", "")])
         idx = audit.build_index({"10": studs[:2], "11": studs[:1]})
         self.assertEqual(idx["1"]["courses"], ["10", "11"])
-        self.assertEqual([e["name"] for e in audit.find_students(idx, "2012")], ["Ada Lovelace"])      # number: contains
-        self.assertEqual([e["name"] for e in audit.find_students(idx, "lace ada")], ["Ada Lovelace"])  # name: every word
+        self.assertEqual([e["name"] for e in audit.find_students(idx, "2012")], ["Lovelace, Ada"])      # number: contains
+        self.assertEqual([e["name"] for e in audit.find_students(idx, "lace ada")], ["Lovelace, Ada"])
+        self.assertEqual([e["name"] for e in audit.find_students(idx, "")], ["Lovelace, Ada", "Tan, Bo"])               # no query: everyone, by surname  # name: every word
         self.assertEqual(audit.find_students(idx, "zzz"), [])
-        self.assertEqual(audit.find_students(idx, "  "), [])
+        self.assertEqual(len(audit.find_students(idx, "  ")), 2)                      # blank: everyone
 
     def test_token(self):
         self.assertTrue(audit.token_ok(audit.TOKEN))
@@ -324,7 +325,7 @@ class Tests(unittest.TestCase):
                 "rubricAssessmentsConnection": {"nodes": [{"score": 62.0, "assessor": {"name": "Dr Marker"}, "assessmentRatings": [
                     {"points": 8.0, "comments": "Clear", "description": "Good", "criterion": {"_id": "c1", "description": "Argument", "points": 10.0}}]}]}}
         x = audit.parse_submission(node)
-        self.assertEqual((x["name"], x["number"], x["grade"], x["assessors"]), ("Ada Lovelace", "123456789", "62", ["Dr Marker"]))
+        self.assertEqual((x["name"], x["number"], x["grade"], x["assessors"]), ("Lovelace, Ada", "123456789", "62", ["Dr Marker"]))
         self.assertEqual((x["comments"][0]["author"], x["marks"][0]["criterion"], x["marks"][0]["points"]), ("Dr Marker", "Argument", 8.0))
         self.assertEqual(audit.parse_submission({"_id": "1"})["marks"], [])                     # a bare submission does not break it
         self.assertEqual(audit.submissions_summary([x]), {"n": 1, "graded": 1, "with_rubric": 1, "comments": 1, "graders": 1})
@@ -660,6 +661,61 @@ class Tests(unittest.TestCase):
             self.assertEqual(audit.min_override(), 5)
         finally:
             audit.SETTINGS_FILE = old
+
+    def test_support_plan_students_are_added_everywhere(self):
+        def row(aid, sid):
+            return {"student_canvas_id": sid, "assignment_id": aid, "course_id": "1", "lock_days": "7", "due_days": "0", "base_due": "", "shared_with": "5"}
+        courses = {"1": {"name": "202627-BIOS1 - Course", "assignments": [
+            {"id": "10", "title": "Offers extensions", "due": "2999-01-01T10:00:00Z"},
+            {"id": "11", "title": "Exempt", "due": "2999-02-01T10:00:00Z"},
+            {"id": "12", "title": "Closed", "due": "2000-01-01T10:00:00Z"}]},
+            "2": {"name": "202627-BIOS2 - Other", "assignments": [{"id": "20", "title": "Elsewhere", "due": "2999-01-01T10:00:00Z"}]}}
+        enrolled = {"1": [{"id": "1", "name": "A", "number": "91"}, {"id": "9", "name": "P", "number": "99"}], "2": [{"id": "1", "name": "A", "number": "91"}]}
+        rows = [row("10", "1")]
+        p = audit.extension_plan_from(rows, courses, enrolled, {}, 7, "2026-12-19T12:00", 3, plans={"9"})
+        self.assertEqual(p["entitled"], 2)
+        a = {r["id"]: r for r in p["assignments"]}
+        self.assertEqual([x["id"] for x in a["10"]["add"]], ["9"])              # added where extensions are offered
+        self.assertEqual(a["11"]["add_n"], 0)                                    # not where exempt
+        self.assertEqual(a["12"]["add_n"], 0)                                    # nor where closed
+        self.assertEqual(a["20"]["add_n"], 0)                                    # nor in a course with no extensions at all (exempt)
+        self.assertTrue(next(s for s in p["students"] if s["id"] == "9")["plan"])
+        self.assertEqual(audit.extension_plan_from(rows, courses, enrolled, {}, 7, "2026-12-19T12:00", 3)["entitled"], 1)
+
+    def test_surname_first(self):
+        f = audit.surname_first
+        self.assertEqual(f("Steven Ditchfield (He/Him or They/Them)"), "Ditchfield, Steven")
+        self.assertEqual(f("Ada Augusta King  Lovelace"), "Lovelace, Ada Augusta King")
+        self.assertEqual(f("Jan van der Berg"), "van der Berg, Jan")
+        self.assertEqual(f("Lovelace, Ada"), "Lovelace, Ada")            # already surname first: unchanged
+        self.assertEqual(f(f("Bo Tan")), "Tan, Bo")                      # idempotent
+        self.assertEqual(f("Madonna"), "Madonna")
+        self.assertEqual(f(""), "")
+
+    def test_removal_bookkeeping(self):
+        prior = ([{"id": "o1", "student_ids": ["1", "2", "3"], "unassign": False, "due_at": "d", "unlock_at": None, "lock_at": "l"}], {"due_at": "d", "lock_at": "l0"})
+        after = ([dict(prior[0][0], student_ids=["1", "3"])], prior[1])
+        self.assertEqual(audit.check_after(prior, after, 0, [], ["2"]), [])
+        self.assertTrue(audit.check_after(prior, after, 0, [], ["3"]))                 # the wrong student came off
+        self.assertTrue(audit.check_after(prior, prior, 0, [], ["2"]))                 # nothing came off
+        rows = [{"assignment_id": "10", "student_canvas_id": "2", "course_id": "1", "lock_days": "7"},
+                {"assignment_id": "10", "student_canvas_id": "1", "course_id": "1", "lock_days": "7"}]
+        e = {"assignment_id": "10", "course_id": "1", "removed": ["2"], "added": [], "status": "applied", "when": 200}
+        left = audit.apply_log_to_rows(rows, [e], 100, 7)                              # removed after the read: gone from the preview
+        self.assertEqual([r["student_canvas_id"] for r in left], ["1"])
+        self.assertEqual(len(audit.apply_log_to_rows(rows, [e], 300, 7)), 2)           # the read is newer: already reflected in it
+        undone = dict(e, status="undone", undone_at=250, when=50)
+        back = audit.apply_log_to_rows([rows[1]], [undone], 100, 7)                    # removed before the read, put back after it
+        self.assertEqual(sorted(r["student_canvas_id"] for r in back), ["1", "2"])
+
+    def test_removed_students_are_not_entitled(self):
+        row = lambda aid, sid: {"student_canvas_id": sid, "assignment_id": aid, "course_id": "1", "lock_days": "7", "due_days": "0", "base_due": "", "shared_with": "5"}
+        courses = {"1": {"name": "202627-BIOS1 - C", "assignments": [{"id": "10", "title": "A", "due": "2999-01-01T10:00:00Z"}]}}
+        enrolled = {"1": [{"id": "1", "name": "A", "number": "91"}, {"id": "2", "name": "B", "number": "92"}]}
+        rows = [row("10", "1"), row("10", "2")]
+        p = audit.extension_plan_from(rows, courses, enrolled, {}, 7, "2026-12-19T12:00", 3, plans={"2"}, excluded={"2"})
+        self.assertEqual(p["entitled"], 1)
+        self.assertFalse(any(s["id"] == "2" for s in p["students"]))
 
     def test_course_year(self):
         self.assertEqual(audit.course_year("202122-PSYC130 - X", ""), 2021)

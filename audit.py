@@ -697,6 +697,23 @@ JS_PEOPLE_ROWS = """() => [...document.querySelectorAll('#content tbody tr')].ma
 })"""
 
 
+NAME_PARTICLES = {"van", "von", "de", "der", "den", "del", "della", "di", "da", "du", "le", "la", "el", "al", "bin", "ibn", "ter", "ten", "st", "mac", "o"}
+
+
+def surname_first(name):
+    """'Steven James Ditchfield (He/Him)' -> 'Ditchfield, Steven James'. The last word is taken as the surname, with any lower-case
+    particle before it ('van der Berg'); a name that already has a comma, or a single word, is left alone. Pronouns in brackets are dropped.
+    Canvas gives no separate surname on the People page, so a double-barrelled name written with a space is the one case this can get wrong."""
+    n = " ".join(re.sub(r"\([^)]*\)", " ", name or "").split())
+    if "," in n or " " not in n:
+        return n
+    words = n.split(" ")
+    i = len(words) - 1
+    while i > 1 and words[i - 1].lower().rstrip(".") in NAME_PARTICLES:
+        i -= 1
+    return " ".join(words[i:]) + ", " + " ".join(words[:i])
+
+
 def student_rows(rows):
     """[{id, name, sis, number, section}] for the students among the rows of a People page.
     number is the 9-digit part of the SIS user ID (else of the login ID); '' if there is none."""
@@ -706,10 +723,28 @@ def student_rows(rows):
             continue
         seen.add(r["id"])
         m = RE_NINE.search(r.get("sis") or "") or RE_NINE.search(r.get("login") or "")
-        out.append({"id": r["id"], "name": " ".join((r.get("name") or "").split()),
+        out.append({"id": r["id"], "name": surname_first(r.get("name") or ""),
                     "sis": r.get("sis") or "", "number": m.group(0) if m else "",
                     "section": r.get("section") or "", "status": r.get("status") or ""})
     return out
+
+
+def extension_ids():
+    """Canvas ids of students named on an extension in the last Sync (plus what Lighthouse has changed since), and those marked as having a plan."""
+    rows = []
+    if RESULTS.exists():
+        with RESULTS.open(newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f)]
+    rows = apply_log_to_rows(rows, load_ext_log(), RESULTS.stat().st_mtime if RESULTS.exists() else 0, default_days())
+    ids = set()
+    for r in rows:
+        try:
+            later = float(r.get("lock_days") or 0) > 0
+        except ValueError:
+            later = False
+        if later or r.get("is_extension") == "True":
+            ids.add(str(r.get("student_canvas_id")))
+    return ids | load_plans()
 
 
 def build_index(courses):
@@ -725,10 +760,11 @@ def build_index(courses):
 
 
 def find_students(index, query, limit=30, keep=None):
-    """Students whose number contains the digits typed, or whose name contains every word typed (and pass `keep`, if given)."""
+    """Students whose number contains the digits typed, or whose name contains every word typed (and pass `keep`, if given).
+    An empty query lists everyone who passes `keep`, by surname."""
     q = (query or "").strip().lower()
     if not q:
-        return []
+        return sorted((e for e in index.values() if not keep or keep(e)), key=lambda e: (e["name"].lower(), e["id"]))[:limit]
     digits = q.replace(" ", "")
     words = q.split()
     hits = []
@@ -745,7 +781,7 @@ def find_students(index, query, limit=30, keep=None):
     return [h[2] for h in hits[:limit]]
 
 
-def students_payload(query=""):
+def students_payload(query="", ext=""):
     """What the Students tab shows: matches for the query, and how much has been read so far."""
     with LOCK:
         index, n_courses = STUDENTS["by_id"], len(STUDENTS["courses"])
@@ -753,12 +789,19 @@ def students_payload(query=""):
              "reading": STUDENTS["reading"], "note": STUDENTS["note"], "version": STUDENTS["version"]}
         y = VIEW["year"]
     sy = student_years()
+    have = extension_ids() if ext in ("yes", "no") else set()
+    def keep(e):
+        return (not y or y in sy.get(e["id"], ())) and (ext not in ("yes", "no") or (e["id"] in have) == (ext == "yes"))
     with LOCK:
-        hits = find_students(index, query, keep=(lambda e: y in sy.get(e["id"], ())) if y else None)
+        hits = find_students(index, query, limit=1000, keep=keep)
     if y:
         p["people"] = sum(1 for e in index.values() if y in sy.get(e["id"], ()))
         p["year"] = y
-    p["hits"] = [{"id": e["id"], "name": e["name"], "number": e["number"], "courses": len(e["courses"]),
+    p["ext"] = ext if ext in ("yes", "no") else ""
+    p["matches"] = len(hits)
+    marked = load_plans()
+    ids = extension_ids()
+    p["hits"] = [{"id": e["id"], "name": e["name"], "number": e["number"], "courses": len(e["courses"]), "ext": e["id"] in ids, "plan": e["id"] in marked,
                   "years": ", ".join(year_label(k) for k, _ in YEARS if k in sy.get(e["id"], ()))} for e in hits]
     return p
 
@@ -780,19 +823,26 @@ def student_detail(sid):
     extensions, swept = [], RESULTS.exists()
     if swept:
         with RESULTS.open(newline="", encoding="utf-8") as f:
-            for r in csv.DictReader(f):
-                if r["student_canvas_id"] == sid:
-                    extensions.append({k: r[k] for k in ("course_id", "assignment_id", "course_name", "assignment_title",
-                                                          "base_due", "due",
-                                                          "due_days", "lock_days", "shared_with", "is_extension")})
+            rows = list(csv.DictReader(f))
+        rows = apply_log_to_rows(rows, load_ext_log(), RESULTS.stat().st_mtime, default_days())      # what Lighthouse has changed since the Sync counts too
+        for r in rows:
+            if str(r.get("student_canvas_id")) == sid:
+                r.setdefault("course_name", known.get(str(r.get("course_id")), {}).get("name", ""))
+                extensions.append({k: r.get(k, "") or "" for k in ("course_id", "assignment_id", "course_name", "assignment_title",
+                                                                    "base_due", "due", "due_days", "lock_days", "shared_with", "is_extension")})
+                if not extensions[-1]["course_name"]:
+                    extensions[-1]["course_name"] = known.get(str(r.get("course_id")), {}).get("name", "")
     sy = student_years().get(sid, set())
-    return {"id": sid, "name": e["name"], "number": e["number"], "sis": e["sis"], "courses": courses,
+    return {"id": sid, "name": e["name"], "number": e["number"], "sis": e["sis"], "courses": courses, "plan": sid in load_plans(), "excluded": sid in load_excluded(), "removable": len(student_extension_targets(sid)), "can_write": writes_allowed(SITE["host"]), "host": SITE["host"],
             "extensions": extensions, "swept": swept, "years": [year_label(k) for k, _ in YEARS if k in sy]}
 
 
 def load_students():
     try:
         d = json.loads(STUDENTS_FILE.read_text(encoding="utf-8"))
+        for v in d["courses"].values():                              # older reads kept the name as Canvas shows it
+            for st in v["students"]:
+                st["name"] = surname_first(st["name"])
         with LOCK:
             STUDENTS.update(courses=d["courses"], updated=d["updated"],
                             by_id=build_index({c: v["students"] for c, v in d["courses"].items()}),
@@ -1273,7 +1323,7 @@ def parse_submission(node):
             marks.append({"assessor": who, "assessment_score": ra.get("score"), "criterion": cr.get("description") or "",
                           "criterion_points": cr.get("points"), "points": r.get("points"),
                           "rating": r.get("description") or "", "comment": r.get("comments") or ""})
-    return {"id": node.get("_id") or "", "user_id": u.get("_id") or "", "name": u.get("name") or "",
+    return {"id": node.get("_id") or "", "user_id": u.get("_id") or "", "name": surname_first(u.get("name") or ""),
             "number": m.group(0) if m else "", "sis": sis, "attempt": node.get("attempt"),
             "grade": node.get("grade"), "score": node.get("score"), "graded_at": node.get("gradedAt") or "",
             "submitted_at": node.get("submittedAt") or "", "late": bool(node.get("late")), "missing": bool(node.get("missing")),
@@ -1412,7 +1462,10 @@ def load_submissions_file(aid):
     key = (aid, entry["read_at"])
     if _SUBS_CACHE.get("key") != key:
         try:
-            _SUBS_CACHE.update(key=key, data=json.loads((SUBS_DIR / f"{aid}.json").read_text(encoding="utf-8")))
+            d = json.loads((SUBS_DIR / f"{aid}.json").read_text(encoding="utf-8"))
+            for x in d.get("submissions") or []:
+                x["name"] = surname_first(x.get("name") or "")
+            _SUBS_CACHE.update(key=key, data=d)
         except (OSError, ValueError):
             return None
     return _SUBS_CACHE["data"]
@@ -1619,6 +1672,55 @@ def set_min_override(arg):
     return {"n": n}
 
 
+PLANS_FILE = DATA / "plans.json"        # {"plans": {student_canvas_id: true}}: students the owner marked as having a support plan (special-category data: local only, never logged)
+
+
+def _plans_file(key):
+    try:
+        d = json.loads(PLANS_FILE.read_text(encoding="utf-8")).get(key) or {}
+        return {str(k) for k, v in d.items() if v} if isinstance(d, dict) else set()
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def load_plans():
+    return _plans_file("plans")
+
+
+def load_excluded():
+    """Students whose extensions the owner removed: Lighthouse no longer treats them as entitled or adds them anywhere (until marked again)."""
+    return _plans_file("excluded")
+
+
+def _save_plans(plans, excluded):
+    write_json(PLANS_FILE, {"plans": {k: True for k in sorted(plans)}, "excluded": {k: True for k in sorted(excluded)}})
+
+
+def set_plan(arg):
+    """Mark a student as having a support plan (True) or not (False). Only a student Lighthouse has read from a People page."""
+    arg = arg if isinstance(arg, dict) else {}
+    sid = str(arg.get("id") or "")
+    with LOCK:
+        known = sid in STUDENTS["by_id"]
+    if not sid.isdigit() or not known:
+        return None
+    plans, excluded = load_plans(), load_excluded()
+    if arg.get("on"):
+        plans.add(sid)
+        excluded.discard(sid)                                    # marking again lifts a removal
+    else:
+        plans.discard(sid)
+    _save_plans(plans, excluded)
+    return {"id": sid, "plan": sid in plans, "n": len(plans)}
+
+
+def set_excluded(sid, on):
+    plans, excluded = load_plans(), load_excluded()
+    plans.discard(sid)
+    excluded.add(sid) if on else excluded.discard(sid)
+    _save_plans(plans, excluded)
+
+
 def load_exempt():
     try:
         d = json.loads(EXT_FILE.read_text(encoding="utf-8")).get("exempt") or {}
@@ -1643,7 +1745,7 @@ def set_exempt(arg):
     return {"exempt": ex.get(aid)}
 
 
-def extension_plan_from(rows, courses, enrolled, exempt, days, now, min_n=1):
+def extension_plan_from(rows, courses, enrolled, exempt, days, now, min_n=1, plans=(), excluded=()):
     """rows: results.csv rows; courses: {cid: {"name", "assignments": [{id, title, due, multi}]}}; enrolled: {cid: [{id, name, number}]};
     exempt: manual choices {aid: bool}; now: 'YYYY-MM-DDTHH:MM' UTC. Returns the preview (see extensions_plan)."""
     # An override naming fewer than min_n students is ad hoc: it neither makes an assignment "included" nor, on its own, a student
@@ -1681,6 +1783,13 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now, min_n=1):
     for sid, ds in shifts.items():
         top = max(set(ds), key=lambda d: (ds.count(d), d))        # the number of days they most often get
         entitled[sid] = {"days": top, "n": len(ds)}
+    plans = {str(x) for x in plans}
+    for sid in plans:                                             # marked by the owner as having a support plan: entitled whatever the overrides say
+        entitled.setdefault(sid, {"days": days, "n": 0})
+    for sid in {str(x) for x in excluded}:                        # extensions removed by the owner: not entitled, nothing added
+        entitled.pop(sid, None)
+        plans.discard(sid)
+    adhoc = [sid for sid in adhoc if sid not in plans and sid not in {str(x) for x in excluded}]
     people = {}
     for cid, lst in enrolled.items():
         for p in lst:
@@ -1711,14 +1820,29 @@ def extension_plan_from(rows, courses, enrolled, exempt, days, now, min_n=1):
                              "add_n": len(add), "add_all": [{"id": sid, "number": people.get(sid, {}).get("number", "")} for sid in add]})
     order = {"included": 0, "included (you)": 0, "exempt": 1, "exempt (you)": 1, "past": 2}
     out_rows.sort(key=lambda r: (order[r["state"]], -r["add_n"], r["course"], r["title"]))
-    students = [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", ""), "days": e["days"],
-                 "seen_on": e["n"], "enrolled_in": sum(1 for cid in courses if sid in {str(p["id"]) for p in enrolled.get(cid, [])}),
-                 "to_add": len(pending.get(sid, []))} for sid, e in entitled.items()]
-    students.sort(key=lambda s: (-s["to_add"], s["name"] or "~"))
+    titles = {str(a["id"]): a["title"] for c in courses.values() for a in c["assignments"]}
+    counted = {aid for aid, sids in named_any.items() if sids & set(entitled)}          # assignments that carry an extension for someone entitled
+    where = {}
+    for aid, sids in named_any.items():
+        for sid in sids & set(entitled):
+            where.setdefault(sid, []).append(aid)
+    course_of = {str(a["id"]): cid for cid, c in courses.items() for a in c["assignments"]}
+    in_course = {cid: {str(p["id"]) for p in lst if not p.get("status")} for cid, lst in enrolled.items()}
+    def relevant(sid):                                            # extension-carrying assignments in courses this student is enrolled on
+        return {a for a in counted if sid in in_course.get(course_of.get(a), ())}
+    students = []
+    for sid, e in entitled.items():
+        rel = relevant(sid)
+        mine = sorted(set(where.get(sid, [])) & rel)
+        students.append({"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", ""), "days": e["days"],
+                         "seen_on": e["n"], "enrolled_in": sum(1 for cid in courses if sid in {str(p["id"]) for p in enrolled.get(cid, [])}),
+                         "to_add": len(pending.get(sid, [])), "of": len(rel), "plan": sid in plans,
+                         "on": [titles.get(a, "Assignment " + a)[:44] for a in mine] if len(mine) < len(rel) and sid not in plans else []})   # only when missing from one they could have
+    students.sort(key=lambda s: (-s["to_add"], len(s["on"]) == 0, s["seen_on"], s["name"] or "~"))      # those missing from some extensions first
     state_n = {k: sum(1 for r in out_rows if r["state"] == k) for k in order}
     ignored = [{"id": sid, "name": people.get(sid, {}).get("name", ""), "number": people.get(sid, {}).get("number", "")} for sid in adhoc]
     ignored.sort(key=lambda s: s["name"] or "~")
-    return {"days": days, "min_override": min_n, "ignored": ignored[:100], "ignored_n": len(ignored), "entitled": len(entitled), "entitled_enrolled": sum(1 for s in students if s["enrolled_in"]), "students": students[:300],
+    return {"days": days, "min_override": min_n, "ext_assignments": len(counted), "plans": len(plans), "ignored": ignored[:100], "ignored_n": len(ignored), "entitled": len(entitled), "entitled_enrolled": sum(1 for s in students if s["enrolled_in"]), "students": students[:300],
             "assignments": out_rows[:400], "assignments_n": len(out_rows), "states": state_n, "additions": sum(r["add_n"] for r in out_rows),
             "new_overrides": sum(1 for r in out_rows if r["new_override"] and r["add_n"]), "moved_due": moved_due}
 
@@ -1730,6 +1854,15 @@ def apply_log_to_rows(rows, entries, read_at, days):
     for e in entries:
         added = [str(i) for i in e.get("added") or []]
         aid, cid = str(e.get("assignment_id") or ""), str(e.get("course_id") or "")
+        removed = [str(i) for i in e.get("removed") or []]
+        if removed and aid and cid:
+            if e.get("status") in ("applied", "mismatch", "saved") and e.get("when", 0) > read_at:
+                rows = [r for r in rows if not (str(r.get("assignment_id")) == aid and str(r.get("student_canvas_id")) in set(removed))]
+            elif e.get("status") == "undone" and e.get("undone_at", 0) > read_at >= e.get("when", 0):     # taken off before the read, put back after it
+                rows += [{"course_id": cid, "assignment_id": aid, "student_canvas_id": sid, "lock_days": e.get("days") or days, "due_days": "0",
+                          "shared_with": "", "base_due": (e.get("prior_dates") or {}).get("due_at") or "",
+                          "assignment_title": e.get("title", ""), "is_extension": "True"} for sid in removed]
+            continue
         if not (added and aid and cid):
             continue
         if e.get("status") in ("applied", "mismatch", "saved") and e.get("when", 0) > read_at:
@@ -1742,7 +1875,8 @@ def apply_log_to_rows(rows, entries, read_at, days):
             mine = set(added)                                           # their older rows describe the override as it was before: replace them
             rows = [r for r in rows if not (str(r.get("assignment_id")) == aid and str(r.get("student_canvas_id")) in mine)]
             rows += [{"course_id": cid, "assignment_id": aid, "student_canvas_id": sid, "lock_days": e.get("days") or days, "due_days": "0",
-                      "shared_with": size, "base_due": (e.get("prior_dates") or {}).get("due_at") or ""} for sid in added]
+                      "shared_with": size, "base_due": (e.get("prior_dates") or {}).get("due_at") or "",
+                      "assignment_title": e.get("title", ""), "is_extension": "True"} for sid in added]
         elif e.get("status") == "undone" and e.get("undone_at", 0) > read_at >= e.get("when", 0):
             gone = set(added)
             rows = [r for r in rows if not (str(r.get("assignment_id")) == aid and str(r.get("student_canvas_id")) in gone)]
@@ -1766,7 +1900,8 @@ def extension_plan(arg=None):
     rows = apply_log_to_rows(rows, load_ext_log(), RESULTS.stat().st_mtime if RESULTS.exists() else 0, default_days())
     rows = [r for r in rows if r.get("course_id") in ids and (not y or y in sy.get(str(r.get("student_canvas_id")), ()))]
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
-    plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now, min_override())
+    plan = extension_plan_from(rows, asg, enrolled, load_exempt(), default_days(), now, min_override(),
+                               {x for x in load_plans() if not y or y in sy.get(x, ())}, load_excluded())
     plan["read"] = {"extensions": RESULTS.stat().st_mtime if RESULTS.exists() else 0, "assignments": a_up, "students": s_up}
     plan["courses"] = len(asg)
     plan["year"] = y
@@ -1811,7 +1946,7 @@ def pick_extension_override(env, min_n=1):
     return hits[0] if len(hits) == 1 else None
 
 
-def check_after(prior, after, idx, added):
+def check_after(prior, after, idx, added, removed=()):
     """What is wrong after a save, as a list: the target override must be the prior one plus exactly `added`, every date
     unchanged, every other override identical, the same number of overrides. Empty list = as intended."""
     (p_ov, p_a), (a_ov, a_a) = prior, after
@@ -1821,7 +1956,7 @@ def check_after(prior, after, idx, added):
     if p_a != a_a:
         bad.append("the assignment's own dates changed")
     for i, (p, a) in enumerate(zip(p_ov, a_ov)):
-        want = sorted(set(p["student_ids"]) | set(added)) if i == idx else p["student_ids"]
+        want = sorted((set(p["student_ids"]) | set(added)) - set(removed)) if i == idx else p["student_ids"]
         if a["student_ids"] != want:
             bad.append("the students on override %d are not as intended" % i)
         if {k: p[k] for k in DATE_KEYS} != {k: a[k] for k in DATE_KEYS} or p["unassign"] != a["unassign"] or p["id"] != a["id"]:
@@ -1928,7 +2063,7 @@ def save_ext_log(entries):
 
 def ext_log_payload():
     return [{"id": e["id"], "when": e["when"], "title": e.get("title", ""), "course": e.get("course_id"), "assignment": e.get("assignment_id"),
-             "added": len(e.get("added") or []), "status": e.get("status", "")} for e in reversed(load_ext_log())][:30]
+             "added": len(e.get("added") or []), "removed": len(e.get("removed") or []), "status": e.get("status", "")} for e in reversed(load_ext_log())][:30]
 
 
 def edit_form(tab, base, cid, aid):
@@ -2127,8 +2262,10 @@ def undo_extension(rd, entry_id):
         return done(f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
     entries = load_ext_log()
     entry = next((e for e in entries if e["id"] == str(entry_id)), None)
-    if not entry or entry.get("status") not in ("applied", "mismatch", "saved") or not entry.get("added"):
+    if not entry or entry.get("status") not in ("applied", "mismatch", "saved") or not (entry.get("added") or entry.get("removed")):
         return done("there is nothing to undo for that entry.")
+    if entry.get("removed"):
+        return undo_removed(rd, entries, entry, res, done)
     if entry.get("created"):
         return undo_created(rd, entries, entry, res, done)
     tab = rd.page.context.new_page()
@@ -2161,6 +2298,176 @@ def undo_extension(rd, entry_id):
         save_ext_log(entries)
         res["added"] = len(entry["added"])
         return done("; ".join(bad) if bad else f"removed {len(entry['added'])} student(s). Read back: matches the state before.", not bad)
+    except Exception as e:
+        return done(f"stopped by an error ({type(e).__name__}); check the assignment on Canvas.")
+    finally:
+        try:
+            tab.close()
+        except Exception:
+            pass
+
+
+def student_extension_targets(sid):
+    """Upcoming assignments (inside the limit) where this student is named on an extension, from the last Sync plus Lighthouse's own changes."""
+    ids = {c["id"] for c in courses_payload()["list"]}
+    rows = []
+    if RESULTS.exists():
+        with RESULTS.open(newline="", encoding="utf-8") as f:
+            rows = [r for r in csv.DictReader(f) if r.get("course_id") in ids]
+    rows = apply_log_to_rows(rows, load_ext_log(), RESULTS.stat().st_mtime if RESULTS.exists() else 0, default_days())
+    mine = {(str(r["course_id"]), str(r["assignment_id"])) for r in rows if str(r.get("student_canvas_id")) == str(sid) and _num(r.get("lock_days")) > 0}
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+    out = []
+    with LOCK:
+        for cid, aid in sorted(mine):
+            a = next((x for x in (ASSIGN["courses"].get(cid, {}).get("assignments") or []) if str(x["id"]) == aid), None)
+            due = (a or {}).get("due") or ""
+            if a and not (due and due[:16] < now):
+                out.append({"course_id": cid, "assignment_id": aid, "title": a.get("title", "")})
+    return out
+
+
+def _num(v):
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def remove_extension(rd, target, sid):
+    """Take one student off the extensions override of one upcoming assignment, through the edit form (the tag's remove button and Save).
+    The override must keep at least one other student. Recorded first, read back after, undoable."""
+    res = {"ok": False, "kind": "remove", "removed": 0, "message": "", "halt": False, "refused": False}
+
+    def done(msg, ok=False, refused=False):
+        res.update(ok=ok, message=msg, refused=refused,
+                   halt=not ok and not refused)
+        log("Extensions: " + msg)
+        return res
+    if not writes_allowed(rd.host):
+        return done(f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.", refused=True)
+    cid, aid = target["course_id"], target["assignment_id"]
+    tab = rd.page.context.new_page()
+    try:
+        env = edit_form(tab, rd.base, cid, aid)
+        a = env.get("ASSIGNMENT") or {}
+        hits = [i for i, o in enumerate(env.get("ASSIGNMENT_OVERRIDES") or [])
+                if sid in [str(x) for x in o.get("student_ids") or []] and not o.get("unassign_item") and _later(a.get("lock_at"), o.get("lock_at"))]
+        if len(hits) != 1:
+            return done("the student is not on exactly one extensions override of that assignment now; left alone.", refused=True)
+        idx = hits[0]
+        ov = env["ASSIGNMENT_OVERRIDES"][idx]
+        if len(ov.get("student_ids") or []) < 2:
+            return done("the student is the only one on that override; remove that override by hand in Canvas.", refused=True)
+        name = next((x.get("name", "") for x in ov.get("students") or [] if isinstance(x, dict) and str(x.get("id")) == sid), "")
+        card = target_card(tab, env, idx)
+        if card is None or not name:
+            return done("could not tell which card on the form is the extensions override.", refused=True)
+        tags = card.locator(TAG_SEL, has_text=name)
+        if tags.count() != 1:
+            return done("could not pick out that student's tag on the form; nothing was changed.", refused=True)
+        prior = override_state(env)
+        entry = {"id": str(int(time.time() * 1000)), "when": time.time(), "title": target.get("title", ""), "course_id": cid, "assignment_id": aid,
+                 "override_index": idx, "prior": prior[0], "prior_dates": prior[1], "added": [], "removed": [sid], "status": "planned"}
+        entries = load_ext_log() + [entry]
+        save_ext_log(entries)                                   # the prior state is on disk before anything is changed
+        tags.first.locator("button").first.click()
+        tab.wait_for_timeout(600)
+        if card.locator(TAG_SEL).count() != len(ov.get("student_ids") or []) - 1:
+            entry["status"] = "nothing changed"
+            save_ext_log(entries)
+            return done("the tag did not come off the form; nothing was changed.", refused=True)
+        save_form(tab)
+        entry["status"] = "saved"
+        save_ext_log(entries)
+        tab.close()
+        tab = rd.page.context.new_page()
+        env2 = edit_form(tab, rd.base, cid, aid)
+        bad = check_after(prior, override_state(env2), idx, [], [sid])
+        entry["after"] = override_state(env2)[0]
+        entry["status"] = "mismatch" if bad else "applied"
+        save_ext_log(entries)
+        res["removed"] = 0 if bad else 1
+        if bad:
+            return done("saved, but the page read back differently (" + "; ".join(bad) + "). Check it and undo if needed.")
+        return done("took the student off one assignment. Read back: as intended.", True)
+    except Exception as e:
+        return done(f"stopped by an error ({type(e).__name__}); check the assignment on Canvas.")
+    finally:
+        try:
+            tab.close()
+        except Exception:
+            pass
+
+
+def remove_student(rd, sid):
+    """Remove one student's extensions from every upcoming assignment that names them, one at a time, stopping at the first mismatch, error
+    or Stop; then stop Lighthouse treating them as entitled. Past assignments are never touched."""
+    sid = str(sid)
+    out = {"ok": True, "kind": "remove", "message": "", "assignments": 0, "done": 0, "refused": 0, "added": 0}
+    if not writes_allowed(rd.host):
+        out.update(ok=False, message=f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
+        return out
+    todo = student_extension_targets(sid)
+    out["assignments"] = len(todo)
+    log(f"Extensions: removing one student from {len(todo)} upcoming assignment(s), one at a time.")
+    stopped = ""
+    for i, t in enumerate(todo, 1):
+        if STOP.is_set():
+            stopped = f"stopped after {out['done']} of {len(todo)}"
+            break
+        with LOCK:
+            EXT_JOB["progress"] = f"{i} of {len(todo)}"
+        res = remove_extension(rd, t, sid)
+        if res["ok"]:
+            out["done"] += 1
+        elif res["halt"]:
+            stopped = f"stopped at assignment {i} of {len(todo)}: {res['message']}"
+            break
+        else:
+            out["refused"] += 1
+    if not stopped and not out["refused"]:
+        set_excluded(sid, True)
+    out["ok"] = not stopped
+    out["message"] = (f"took the student off {out['done']} of {len(todo)} upcoming assignments"
+                      + (f", {out['refused']} left alone (see the log)" if out["refused"] else "") + ("; " + stopped if stopped else "")
+                      + ("" if stopped or out["refused"] else ". Lighthouse will not add them again unless you mark them as having extensions.") + " Each is in the Applied list.")
+    log("Extensions: " + out["message"])
+    return out
+
+
+def undo_removed(rd, entries, entry, res, done):
+    """Put a student back on the override a removal took them off, and read back that the page matches the recorded prior state."""
+    sid = str(entry["removed"][0])
+    with LOCK:
+        number = (STUDENTS["by_id"].get(sid) or {}).get("number", "")
+    if not number:
+        return done("could not tell which student to put back (no student number on file); nothing was changed.")
+    tab = rd.page.context.new_page()
+    try:
+        env = edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"])
+        idx = entry["override_index"]
+        now = override_state(env)
+        want = [i for i in entry["prior"][idx]["student_ids"] if i != sid] if idx < len(entry["prior"]) else None
+        if want is None or idx >= len(now[0]) or now[0][idx]["student_ids"] != sorted(want):
+            return done("the override has been changed since; nothing to undo.")
+        card = target_card(tab, env, idx)
+        if card is None:
+            return done("could not tell which card on the form is the extensions override.")
+        scratch = {"added": []}
+        if not pick_students(tab, card, [{"id": sid, "number": number}], scratch, res) or scratch["added"] != [sid]:
+            return done("could not find the student in the form; nothing was changed.")
+        save_form(tab)
+        tab.close()
+        tab = rd.page.context.new_page()
+        after = override_state(edit_form(tab, rd.base, entry["course_id"], entry["assignment_id"]))
+        bad = [] if (after[0] == entry["prior"] and after[1] == entry["prior_dates"]) else ["the page does not match the recorded prior state"]
+        entry["status"] = "undo mismatch" if bad else "undone"
+        entry["undone_at"] = time.time()
+        save_ext_log(entries)
+        if not bad:
+            set_excluded(sid, False)
+        return done("; ".join(bad) if bad else "put the student back. Read back: matches the state before.", not bad)
     except Exception as e:
         return done(f"stopped by an error ({type(e).__name__}); check the assignment on Canvas.")
     finally:
@@ -2212,7 +2519,7 @@ def undo_all(rd):
     """Undo every entry of the Applied list that can be undone, newest first (so two applies on one assignment come off in the right
     order), each exactly as a single Undo. Stops at the first one that does not read back as the recorded state, or on Stop;
     entries that were changed by hand since are reported and skipped."""
-    todo = [e for e in reversed(load_ext_log()) if e.get("status") in UNDOABLE and e.get("added")]
+    todo = [e for e in reversed(load_ext_log()) if e.get("status") in UNDOABLE and (e.get("added") or e.get("removed"))]
     out = {"ok": True, "kind": "all", "added": 0, "skipped": 0, "message": "", "assignments": len(todo), "done": 0, "refused": 0}
     if not writes_allowed(rd.host):
         out.update(ok=False, message=f"writing is switched on only for {', '.join(WRITE_HOSTS)}, not {rd.host}.")
@@ -2250,6 +2557,8 @@ def run_ext_job(rd):
             res = apply_all(rd)
         elif job.get("kind") == "undo_all":
             res = undo_all(rd)
+        elif job.get("kind") == "remove":
+            res = remove_student(rd, job["student"])
         else:
             res = undo_extension(rd, job.get("entry"))
     finally:
@@ -2492,6 +2801,8 @@ def install_panel(ctx, base):
                 set_year(arg["year"])
             return year_payload()
         if op == "students":
+            if isinstance(arg, dict):
+                return students_payload(str(arg.get("q") or ""), str(arg.get("ext") or ""))
             return students_payload(arg if isinstance(arg, str) else "")
         if op == "student":
             return student_detail(arg)
@@ -2552,6 +2863,23 @@ def install_panel(ctx, base):
                 return {"ok": False, "message": "Busy: wait for the current task or press Stop."}
             CMDS.put(("ext_job", source["page"]))
             return {"ok": True, "started": True}
+        if op == "ext_remove":
+            arg = arg if isinstance(arg, dict) else {}
+            sid = str(arg.get("student") or "")
+            with LOCK:
+                known = sid in STUDENTS["by_id"]
+            if not sid.isdigit() or not known or arg.get("confirm") != "remove":
+                return {"ok": False, "message": "Not confirmed."}
+            with LOCK:
+                free = not EXT_JOB["running"] and not STUDENTS["reading"] and not ASSIGN["reading"] and not SUBS["reading"] and not COURSES["finding"] and not COURSES["refreshing"] and not BUSY.is_set()
+                if free:
+                    EXT_JOB.update(running=True, result=None, job={"kind": "remove", "student": sid})
+            if not free:
+                return {"ok": False, "message": "Busy: wait for the current task or press Stop."}
+            CMDS.put(("ext_job", source["page"]))
+            return {"ok": True, "started": True}
+        if op == "plan":
+            return set_plan(arg)
         if op == "ext_exempt":
             return set_exempt(arg)
         if op == "ext_days":

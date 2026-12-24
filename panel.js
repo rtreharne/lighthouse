@@ -123,17 +123,30 @@
     .full .prog { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
     .full .nav { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
     .full .landing { padding-top: 24px; }
-    .full .stud { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; grid-template-rows: auto auto auto minmax(0, 1fr);
+    .full .stud { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; grid-template-rows: auto auto auto auto minmax(0, 1fr);
                   column-gap: 44px; max-width: 1180px; }
-    .full .stud > .eyebrow, .full .stud > .search, .full .stud > .meta { grid-column: 1; }
-    .full .stud > .list { grid-column: 1; grid-row: 4; }
-    .full .stud > .none { grid-column: 1; grid-row: 5; }
-    .full .stud > .detail { grid-column: 2; grid-row: 1 / span 5; margin: 0; padding: 0 0 16px 28px; border-left: 1px solid #e6e6e6; }
+    .full .stud > .eyebrow, .full .stud > .search, .full .stud > .meta, .full .stud > .extbar { grid-column: 1; }
+    .full .stud > .eyebrow { grid-row: 1; } .full .stud > .search { grid-row: 2; } .full .stud > .extbar { grid-row: 3; } .full .stud > .meta { grid-row: 4; }
+    .full .stud > .list { grid-column: 1; grid-row: 5; }
+    .full .stud > .none { grid-column: 1; grid-row: 6; }
+    .full .stud > .detail { grid-column: 2; grid-row: 1 / span 6; margin: 0; padding: 0 0 16px 28px; border-left: 1px solid #e6e6e6; }
     .full .stud .detail .back { display: none; }
     .list, .detail, pre { overscroll-behavior: contain; }
     .limited { margin: 4px 0 10px; }
     .detail { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 4px 18px 12px; }
     .sname { font-size: 24px; line-height: 1.2; margin: 8px 0 2px; }
+    .sd { padding-bottom: 56px; padding-right: 28px; }
+    .sd .back { margin-bottom: 28px; }
+    .sd .sname { margin: 0 0 10px; font-size: 28px; }
+    .sd .sb2 { margin: 6px 0; font-size: 13px; }
+    .sd .plancard { margin: 40px 0 8px; padding: 26px 28px 30px; border: 1px solid #e6e6e6; }
+    .sd .plancard .alab { margin: 0 0 14px; }
+    .sd .planstate { margin: 0 0 12px; font: 500 15px/1.4 ${SANS}; color: #1a1a1a; }
+    .sd .plancard .hint { margin: 0 0 24px; max-width: 46em; line-height: 1.65; }
+    .sd > .alab { margin: 56px 0 16px; }
+    .sd .cline { margin: 0; padding: 13px 0; border-bottom: 1px solid #f0f0f0; font-size: 14.5px; }
+    .sd .xline { padding: 14px 0; border-bottom: 1px solid #f0f0f0; }
+    .sd .xline .cline { border: 0; padding: 0 0 4px; }
     .sb2 { margin: 0 0 6px; font: 400 12.5px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #8a8a8a; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 14px 18px; margin: 14px 0 6px; padding: 12px 0; border-top: 1px solid #e6e6e6; border-bottom: 1px solid #e6e6e6; }
     .info { margin: 6px 0 4px; min-height: 2.8em; font: 400 13px/1.4 ${SANS}; font-variant-numeric: tabular-nums; color: #1a1a1a; }
@@ -200,8 +213,10 @@
     .years { display: flex; gap: 2px; padding: 14px var(--gx) 0 calc(var(--gx) - 9px); }
     .years button { font: 500 10.5px/1 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: #8a8a8a; background: none; border: 1px solid transparent; border-radius: 0; padding: 7px 9px; cursor: pointer; white-space: nowrap; }
     .years button:hover { color: #1a1a1a; }
+
     .years button.on { color: #1a1a1a; border-color: #1a1a1a; }
     .full .years { width: 100%; max-width: 1180px; margin: 0 auto; padding-left: calc(var(--gx) - 9px); padding-right: var(--gx); }
+    .years.extbar, .full .years.extbar { width: auto; max-width: none; margin: 0 0 0 -9px; padding: 18px 0 4px 0; flex-wrap: wrap; }
     .settings .daysrow span { font: 400 13px/1 ${SANS}; color: #8a8a8a; }
     .prog, .full .prog { padding: 16px var(--gx) 4px; }
     .landing { padding: 8px var(--gx) 20px; }
@@ -250,6 +265,8 @@
     .sumline .stats { margin: 6px 0 14px; padding: 18px 0; gap: 18px 24px; }
     .actrow { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin: 0 0 22px; }
     .actrow .lnk { margin: 0; }
+    .ext .xr.odd { background: #fff200; margin: 0 -14px; padding-left: 14px; padding-right: 14px; border-bottom-color: #f0dc00; }
+    .ext .xr.odd .sb { color: #1a1a1a; }
     .actrow .sb { font: 400 12.5px/1.4 ${SANS}; color: #8a8a8a; font-variant-numeric: tabular-nums; margin: 0; }
     .ext .xr .acts { margin-top: 12px; }
     .ext .who { margin-top: 12px; }
@@ -513,7 +530,7 @@
     const slist = el('ul', '', [], 'list');
     slist.setAttribute('role', 'listbox');
     const snone = el('p', '', [], 'none');
-    const sdetail = el('div', '', [], 'detail');
+    const sdetail = el('div', '', [], 'detail sd');
     sdetail.hidden = true;
     // assignments view: every assignment with a deadline in the limited courses; type to narrow, open one in a new tab
     const xsearch = el('input', '', [], 'search');
@@ -530,13 +547,19 @@
     const xmeta = el('p', '', [xmetaText, xreadB], 'meta'), xeyebrow = el('p', 'Assignments', [], 'eyebrow');
     const assignView = el('div', '', [xeyebrow, xsearch, xmeta, xlist, xnone, adetail], 'find');
     assignView.hidden = true;
+    let sext = '';                                              // '' all, 'yes' has an extension, 'no' has none
+    const extBtns = {};
+    const extBar = el('div', '', [['', 'All students'], ['yes', 'Has extensions'], ['no', 'No extensions']].map(([k, t]) => {
+      const b = btn(t, () => { sext = k; Object.keys(extBtns).forEach(x => extBtns[x].classList.toggle('on', x === k)); ssel = 0; slist.scrollTop = 0; searchStudents(); }, '');
+      b.classList.toggle('on', k === ''); extBtns[k] = b; return b;
+    }), 'years extbar');
     const studentsView = el('div', '', [
-      el('p', 'Students', [], 'eyebrow'), ssearch, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find stud');
+      el('p', 'Students', [], 'eyebrow'), ssearch, extBar, el('p', '', [smetaText, sreadB], 'meta'), slist, snone, sdetail], 'find stud');
 
     const here = (location.pathname.match(/^\/courses\/(\d+)/) || [])[1];
     let all = [], cv = -1, updated = 0, refreshing = false, loading = false, shown = [], matched = 0, sel = 0;
     let xreading = false, xnote = '', xv = -1, xtotal = 0, xread = 0, xupdated = 0, xmatches = 0, xhits = [], xsel = 0, xquery = 0;
-    let sreading = false, snote = '', sv = -1, speople = 0, sread = 0, supdated = 0, shits = [], ssel = 0, squery = 0;
+    let smatches = 0, sreading = false, snote = '', sv = -1, speople = 0, sread = 0, supdated = 0, shits = [], ssel = 0, squery = 0;
     let accounts = [], entries = [], aentries = [], asel = 0;   // entries: what the course list shows; aentries: the admin accounts
     let finding = false, note = '', adminCount = 0, adminFor = '';   // the search of your admin accounts
     let scope = {codes: [], terms: []}, total = 0;   // the saved limit, and how many courses there are without it
@@ -665,7 +688,7 @@
     const showSMeta = () => {
       smetaText.textContent = sreading ? 'Reading students: ' + (snote || 'starting') + ' '
         : !speople ? (limited() ? 'No students read yet. ' : 'Set a limit in Courses first. ')
-        : speople + (curYear ? ' ' + YEAR_NAMES[curYear] : '') + ' students in ' + sread + ' courses \u00b7 read ' + ago(supdated) + ' ';
+        : (smatches !== speople ? smatches + ' of ' : '') + speople + (curYear ? ' ' + YEAR_NAMES[curYear] : '') + ' students in ' + sread + ' courses \u00b7 read ' + ago(supdated) + ' ';
       sreadB.hidden = sreading || !limited();
       sreadB.textContent = speople ? 'Read again' : 'Read students';
     };
@@ -977,13 +1000,38 @@
     xsearch.addEventListener('keyup', (e) => e.stopPropagation());
     xsearch.addEventListener('keypress', (e) => e.stopPropagation());
     const hiliteS = () => [...slist.children].forEach((li, i) => li.classList.toggle('on', i === ssel));
-    const showStudent = async (id) => {
+    const showStudent = async (id, note) => {
       const d = await call('student', id);
       if (!d) return;
       const lines = [];
       const back = btn('\u2039 Back to results', () => { sdetail.hidden = true; slist.hidden = false; snone.hidden = false; ssearch.focus(); }, 'lnk back');
       lines.push(back, el('p', d.name, [], 'sname'), el('p', d.number ? 'Student number ' + d.number : 'No 9-digit number on file (' + (d.sis || 'no SIS ID') + ')', [], 'sb2'),
-        el('p', 'Support plan: not checked yet (plan file and Canvas marker still to be set up)', [], 'sb2'));
+        d.years && d.years.length ? el('p', d.years.join(', '), [], 'sb2') : '');
+      const canvasExt = d.extensions.some(x => x.is_extension === 'True');
+      const hasExt = !d.excluded && (d.plan || canvasExt);
+      const planMsg = el('p', note || '', [], 'hint');
+      const rmAsk = sure('This changes Canvas (' + d.host + '). It takes this student off the extensions on ' + d.removable + ' upcoming assignment' + (d.removable === 1 ? '' : 's') + ', one at a time, through each assignment\u2019s edit form. Each is read back, recorded and can be undone. Assignments that have already closed are never touched, and an override with only this student on it is left for you to remove by hand. Lighthouse will then stop adding them anywhere until you mark them as having extensions again.', 'Yes, remove', async () => {
+        rmAsk.hide(); planMsg.textContent = 'Removing\u2026 about ' + Math.max(1, d.removable) + ' assignment(s), one at a time. Keep this tab open.';
+        const s = await call('ext_remove', {student: d.id, confirm: 'remove'});
+        if (!s || !s.ok) { planMsg.textContent = (s && s.message) || 'Could not start.'; return; }
+        for (let i = 0; i < 400; i++) {
+          await new Promise(res => setTimeout(res, 1500));
+          const j = await call('ext_log');
+          if (j && !j.running && j.result) { showStudent(d.id, j.result.message); searchStudents(); return; }
+          if (j && j.running && j.progress) planMsg.textContent = 'Working ' + j.progress + '\u2026 keep this tab open.';
+        }
+      }, 'remove');
+      const planB = btn(hasExt ? 'Remove extensions' : 'Has extensions', async () => {
+        if (!hasExt) { await call('plan', {id: d.id, on: true}); showStudent(d.id); return; }
+        if (!canvasExt) { await call('plan', {id: d.id, on: false}); showStudent(d.id); return; }          // only marked here: nothing in Canvas to take off
+        if (!d.can_write) { planMsg.textContent = 'Writing is off for ' + d.host + '.'; return; }
+        rmAsk.show();
+      }, 'btn small');
+      lines.push(el('div', '', [
+        el('p', 'Support plan', [], 'alab'),
+        el('p', d.excluded ? 'Extensions removed. Lighthouse will not add them anywhere.' : d.plan ? 'Has extensions (marked by you). This student is treated as entitled.' : canvasExt ? 'Has extensions (already set up in Canvas).' : 'No extensions.', [], 'planstate'),
+        el('p', d.excluded ? 'Mark them as having extensions again to let Lighthouse add them to upcoming assignments.' : hasExt ? 'The Extensions tab will offer to add them to every upcoming assignment that has extensions, in each course they are enrolled on. Exempt and closed assignments are skipped. Remove extensions takes them off the upcoming ones in Canvas (' + d.removable + ' now) after you confirm.' : 'Marking a student makes them entitled. The Extensions tab will then offer to add them to every upcoming assignment that has extensions, in each course they are enrolled on. Exempt and closed assignments are skipped, and nothing is written to Canvas until you confirm there.', [], 'hint'),
+        planB, planMsg, rmAsk.box], 'plancard'));
       lines.push(el('p', 'Courses (' + d.courses.length + ')', [], 'alab'));
       d.courses.forEach(c => lines.push(el('div', c.name, [], 'cline')));
       const ext = d.extensions.filter(x => x.is_extension === 'True');
@@ -1006,7 +1054,7 @@
           title.appendChild(a);
         } else title.textContent = x.assignment_title || 'Assignment';
         lines.push(el('div', '', [title,
-          el('div', x.course_name + ' \u00b7 ' + bits.join(', ') + shared, [], 'sb')]));
+          el('div', x.course_name + ' \u00b7 ' + bits.join(', ') + shared, [], 'sb')], 'xline'));
       });
       sdetail.replaceChildren(...lines);
       sdetail.hidden = false; slist.hidden = !full ? true : false; snone.hidden = !full ? true : false;
@@ -1018,7 +1066,7 @@
       ssig = sig;
       const keep = slist.scrollTop;
       slist.replaceChildren(...shits.map((h, i) => {
-        const li = el('li', '', [el('div', h.name, [], 'nm'), el('div', [h.number, h.years, h.courses + (h.courses === 1 ? ' course' : ' courses')].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
+        const li = el('li', '', [el('div', h.name, [], 'nm'), el('div', [h.number, h.years, h.courses + (h.courses === 1 ? ' course' : ' courses'), h.plan ? 'support plan' : h.ext ? 'has extensions' : ''].filter(Boolean).join(' \u00b7 '), [], 'sb')], 'item');
         li.setAttribute('role', 'option');
         li.onclick = () => showStudent(h.id);
         li.onmousemove = (ev) => { if ((ev.movementX || ev.movementY) && ssel !== i) { ssel = i; hiliteS(); } };
@@ -1026,17 +1074,17 @@
       }));
       slist.scrollTop = keep;
       }
-      snone.textContent = !ssearch.value.trim() ? (speople ? 'Type a name or a 9-digit student number.' : '')
-        : shits.length ? '' : 'No student matches.';
+      snone.textContent = shits.length ? (smatches > shits.length ? (smatches - shits.length) + ' more. Keep typing to narrow.' : '')
+        : !speople ? '' : 'No student matches.';
       ssel = Math.min(ssel, Math.max(0, shits.length - 1));
       hiliteS(); showSMeta();
     };
     const applyStudents = (r) => {
       if (!r) return;
       speople = r.people; sread = r.read_courses; supdated = r.updated; sreading = r.reading; snote = r.note; sv = r.version;
-      shits = r.hits; renderStudents();
+      shits = r.hits; smatches = r.matches || shits.length; renderStudents();
     };
-    const searchStudents = () => { const q = ++squery; call('students', ssearch.value).then(r => { if (q === squery) applyStudents(r); }); };
+    const searchStudents = () => { const q = ++squery; call('students', {q: ssearch.value, ext: sext}).then(r => { if (q === squery) applyStudents(r); }); };
     let stimer = 0;
     ssearch.addEventListener('input', () => { ssel = 0; slist.scrollTop = 0; sdetail.hidden = true; slist.hidden = false; clearTimeout(stimer); stimer = setTimeout(searchStudents, 120); });
     ssearch.addEventListener('keydown', (e) => {
@@ -1074,9 +1122,19 @@
     // extensions view: a read-only preview of what extensions would add (nothing is written to Canvas)
     const eSum = el('div', '', [], 'sumline'), eBody = el('div', '', [], 'ext');
     const dtext = (iso) => iso ? new Date(iso).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'}) : 'several dates';
+    const how = el('div', '', [
+      el('p', 'Who is entitled. Lighthouse has no list of support plans yet. A student counts as entitled when they are named on an extension that is already set up in Canvas (an \u201cAssign to\u201d override that closes later than the assignment). Overrides for fewer than 3 students are treated as one-offs and ignored, unless the same student has them on two or more assignments. Change the size in Settings.', [], 'hint'),
+      el('p', 'Students who do not fit. A few entitled students may be named on only some of the assignments that carry extensions. They are listed first, highlighted in yellow. These are often students who are repeating a year or module, or whose plan changed part-way, so check them by hand.', [], 'hint'),
+      el('p', 'Which assignments. Only upcoming ones. An upcoming assignment where nobody has an extension is treated as exempt: extensions are not offered on it, so nothing is added. Use Include if that is wrong. Assignments that have already closed are never changed.', [], 'hint'),
+      el('p', 'What changes. For each entitled student who is missing, Lighthouse adds them to the assignment\u2019s extension in Canvas so that its close date moves later by the number of days shown. The due date is never changed.', [], 'hint'),
+      el('p', 'Is it safe. Nothing is written until you click an add button and type a word to confirm. Each change is saved through the normal Canvas edit form, read back to check it, and recorded so you can undo it (see \u201cChanges made by Lighthouse\u201d). It only works on the Canvas site chosen in Settings, and only the test site is allowed to change at the moment.', [], 'hint'),
+      el('p', 'Where the numbers come from. The last Sync, plus any changes Lighthouse has made since. Click the \u21bb icon at the top and update Extensions, Assignments and Students to refresh. The year buttons narrow everything to one year group.', [], 'hint')]);
+    how.hidden = true;
+    const howB = btn('How this works', () => { how.hidden = !how.hidden; howB.textContent = how.hidden ? 'How this works' : 'Hide the explanation'; }, 'lnk');
     const extView = el('div', '', [
       el('p', 'Extensions', [], 'eyebrow'),
-      el('p', 'What would change, worked out from the last Sync (tick Extensions, Assignments and Students). Nothing is written to Canvas until you choose Apply and type to confirm.', [], 'hint'),
+      el('p', 'Some students are entitled to extra time on assignments. This page finds those students from the extensions already set up in Canvas, shows which upcoming assignments they are missing from, and can add them so the close date moves later. Nothing changes in Canvas until you confirm.', [], 'hint'),
+      el('p', '', [howB], 'row'), how,
       eSum, eBody], 'find settings');
     const courseLink = (a) => {                                 // a plain link to the course, in a new tab
       const l = el('a', a.course); l.href = '/courses/' + encodeURIComponent(a.course_id); l.target = '_blank'; l.rel = 'noopener';
@@ -1086,16 +1144,25 @@
       const l = el('a', a.title); l.href = '/courses/' + encodeURIComponent(a.course_id) + '/assignments/' + encodeURIComponent(a.id); l.target = '_blank'; l.rel = 'noopener';
       return l;
     };
+    const rowText = (a) => {                                    // the line under an assignment's name, in plain words
+      const bits = [(a.state === 'past' ? 'closed ' : 'closes ') + dtext(a.due)];
+      if (a.state.endsWith('(you)')) bits.push(a.state.startsWith('exempt') ? 'exempt (your choice)' : 'included (your choice)');
+      if (a.add_n) bits.push(a.add_n + (a.add_n === 1 ? ' student' : ' students') + ' to add' + (a.new_override ? ' (a new extension would be set up)' : ''));
+      else if (a.named) bits.push(a.named + (a.named === 1 ? ' student has' : ' students have') + ' an extension' + (a.state.startsWith('included') && a.named >= a.entitled_here ? ': nothing to add' : ''));
+      else if (a.state.startsWith('exempt')) bits.push('no extensions on it');
+      return ' \u00b7 ' + bits.join(' \u00b7 ');
+    };
     async function loadExt() {
       const r = await call('ext_plan');
       if (!r) { eSum.textContent = 'Could not build the preview.'; return; }
       const xstat = (k, v) => el('div', '', [el('div', String(v), [], 'nm'), el('div', k, [], 'sb')]);
       if (r.entitled) {
-        const tiles = [xstat('entitled', r.entitled), xstat('enrolled here', r.entitled_enrolled), xstat('additions', r.additions), xstat('days, close date only', r.days)];
-        if (r.new_overrides) tiles.push(xstat('new overrides', r.new_overrides));
+        const tiles = [xstat('students entitled to an extension', r.entitled), xstat('of them enrolled in these courses', r.entitled_enrolled),
+                       xstat('to add across the upcoming assignments', r.additions), xstat('days later: the close date only', r.days)];
+        if (r.new_overrides) tiles.push(xstat('assignments needing a new extension set up', r.new_overrides));
         eSum.replaceChildren(el('div', '', tiles, 'stats'),
           ...(r.moved_due ? [el('p', r.moved_due + ' existing rows also move the due date: check them.', [], 'hint')] : []));
-      } else eSum.replaceChildren(el('p', 'No extensions found yet. Run Sync with Extensions ticked.', [], 'hint'));
+      } else eSum.replaceChildren(el('p', 'No extensions found yet. Click the \u21bb icon at the top and update Extensions, Assignments and Students first, so Lighthouse can read what is already set up in Canvas.', [], 'hint'));
       const parts = [];
       const section = (t) => el('h3', t);
       const todoRows = r.assignments.filter(a => a.add_n && a.state.startsWith('included'));
@@ -1108,25 +1175,26 @@
           if (!s || !s.ok) { allMsg.textContent = (s && s.message) || 'Could not start.'; return; }
           watchJob(allMsg);
         }, 'apply all');
-        const allB = btn('Apply all\u2026', () => allAsk.show(), 'btn small');
+        const allB = btn('Add all missing students\u2026', () => allAsk.show(), 'btn small');
         const stopJ = btn('Stop', () => call('stop'), 'lnk');
-        parts.push(el('div', '', [allB, el('span', todoRows.length + ' assignment' + (todoRows.length === 1 ? '' : 's') + ' \u00b7 ' + nAdd + ' addition' + (nAdd === 1 ? '' : 's'), [], 'sb'), stopJ], 'actrow'), allMsg, allAsk.box);
+        parts.push(el('div', '', [allB, el('span', nAdd + ' student' + (nAdd === 1 ? '' : 's') + ' across ' + todoRows.length + ' assignment' + (todoRows.length === 1 ? '' : 's') + ', one at a time', [], 'sb'), stopJ], 'actrow'), allMsg, allAsk.box);
       }
-      const states = [['included', 'Would be extended'], ['exempt', 'Exempt (no extension)'], ['past', 'Already closed']];
+      const states = [['included', 'Upcoming assignments with extensions'], ['exempt', 'Upcoming, no extensions offered (exempt)'], ['past', 'Already closed: never changed']];
+      const stateHint = {included: 'Entitled students who are missing from one of these can be added. Each one shows how many.', exempt: 'Nobody has an extension on these, so Lighthouse assumes none are offered and adds nothing. Choose Include on any where that is wrong.', past: 'The close date has passed, so Lighthouse leaves these alone.'};
       states.forEach(([key, title]) => {
         const rows = r.assignments.filter(a => a.state.split(' ')[0] === key);
         if (!rows.length) return;
-        parts.push(section(title + ' (' + rows.length + ')'));
+        parts.push(section(title + ' (' + rows.length + ')'), el('p', stateHint[key], [], 'hint'));
         rows.forEach(a => {
           const who = el('div', '', [], 'who'); who.hidden = true;
           who.textContent = a.add_n ? a.add.map(s => (s.name || 'Student ' + s.id) + (s.number ? ' ' + s.number : '')).join(', ') + (a.add_n > a.add.length ? ' and ' + (a.add_n - a.add.length) + ' more' : '') : '';
           const acts = el('div', '', [], 'acts');
           if (a.state !== 'past') {
             const exemptNow = a.state.startsWith('exempt');
-            acts.append(btn(exemptNow ? 'Include' : 'Exempt', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: !exemptNow}); loadExt(); }, 'lnk'));
-            if (a.manual !== null && a.manual !== undefined) acts.append(btn('Back to automatic', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: null}); loadExt(); }, 'lnk'));
+            acts.append(btn(exemptNow ? 'Include it' : 'Mark as exempt', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: !exemptNow}); loadExt(); }, 'lnk'));
+            if (a.manual !== null && a.manual !== undefined) acts.append(btn('Let Lighthouse decide', async () => { await call('ext_exempt', {assignment_id: a.id, exempt: null}); loadExt(); }, 'lnk'));
           }
-          if (a.add_n) acts.append(btn('Who', () => { who.hidden = !who.hidden; }, 'lnk'));
+          if (a.add_n) acts.append(btn('Who would be added', () => { who.hidden = !who.hidden; }, 'lnk'));
           const applyMsg = el('p', '', [], 'hint');
           const ask = sure('This changes Canvas (' + r.host + '). It adds ' + a.add_n + ' student(s) to the extensions override of this assignment, through its edit form: the close date moves later by that override\u2019s days, the due date is not touched. What it saves is read back and recorded so it can be undone.', 'Yes, apply', async () => {
             ask.hide(); applyMsg.textContent = 'Applying\u2026 about ' + Math.max(1, Math.round(a.add_n * 3.2 / 60)) + ' minute(s): each student is typed into the form, then it saves and reads back. Keep this tab open.';
@@ -1134,28 +1202,30 @@
             if (!s || !s.ok) { applyMsg.textContent = (s && s.message) || 'Could not start.'; return; }
             watchJob(applyMsg);
           }, 'apply');
-          if (a.add_n && r.can_write && !a.new_override && a.state.startsWith('included')) acts.append(btn('Apply\u2026', () => ask.show(), 'lnk'));
+          if (a.add_n && r.can_write && !a.new_override && a.state.startsWith('included')) acts.append(btn('Add ' + a.add_n + (a.add_n === 1 ? ' student' : ' students') + '\u2026', () => ask.show(), 'lnk'));
           else if (a.add_n && !r.can_write) acts.append(el('span', 'Writing is off for ' + r.host, [], 'sb'));
           const row = el('div', '', [el('div', '', [assignLink(a)], 'nm'),
-            el('div', '', [courseLink(a), document.createTextNode(' \u00b7 closes ' + dtext(a.due) + ' \u00b7 ' + a.state + (a.add_n ? ' \u00b7 adds ' + a.add_n + (a.new_override ? ' (new override)' : '') : (a.named ? ' \u00b7 ' + a.named + ' named' : '') + (a.state.startsWith('included') && a.named >= a.entitled_here ? ' \u00b7 up to date' : '')))], 'sb'),
+            el('div', '', [courseLink(a), document.createTextNode(rowText(a))], 'sb'),
             acts, who, applyMsg, ask.box], 'xr');
           parts.push(row);
         });
       });
       if (r.students.length) {
-        parts.push(section('Entitled students (' + r.entitled + ')'));
+        parts.push(section('Entitled students (' + r.entitled + ')'), el('p', 'Named on an extension in Canvas, so treated as entitled to extra time on every upcoming assignment that offers extensions.', [], 'hint'));
+        const odd = r.students.filter(s => s.on && s.on.length).length;
+        if (odd) parts.push(el('p', odd + ' of them ' + (odd === 1 ? 'is' : 'are') + ' missing from some of the assignments with extensions in their own courses. ' + (odd === 1 ? 'That student is' : 'Those students are') + ' listed first, with where they do appear. They are highlighted in yellow. They are often students who are repeating a year or module, so they only appear on some of this year\u2019s extensions. Other possible reasons: a plan that started or ended part-way, or an extension added by hand. Worth checking each one.', [], 'hint'));
         r.students.forEach(s => parts.push(el('div', '', [el('div', (s.name || 'Student ' + s.id) + (s.number ? '  ' + s.number : ''), [], 'nm'),
-          el('div', s.days + ' days \u00b7 on ' + s.seen_on + ' extension' + (s.seen_on === 1 ? '' : 's') + (s.enrolled_in ? ' \u00b7 enrolled in ' + s.enrolled_in : ' \u00b7 not in these courses') + (s.to_add ? ' \u00b7 ' + s.to_add + ' to add' : ''), [], 'sb')], 'xr')));
+          el('div', s.days + ' days \u00b7 on ' + s.seen_on + ' extension' + (s.seen_on === 1 ? '' : 's') + (s.plan ? ' \u00b7 support plan (marked by you)' : '') + (s.on && s.on.length ? ' (' + s.on.length + ' of the ' + s.of + ' in their courses: ' + s.on.join('; ') + ')' : '') + (s.enrolled_in ? ' \u00b7 enrolled in ' + s.enrolled_in : ' \u00b7 not in these courses') + (s.to_add ? ' \u00b7 ' + s.to_add + ' to add' : ''), [], 'sb')], s.on && s.on.length ? 'xr odd' : 'xr')));
       }
       if (r.ignored_n) {
-        parts.push(section('Ignored: look like one-offs (' + r.ignored_n + ')'));
-        parts.push(el('p', 'Named only on an override of fewer than ' + r.min_override + ' students, on a single assignment. They are not entitled and nothing will be added for them. Change the size in Settings.', [], 'hint'));
+        parts.push(section('Ignored: look like one-off extensions (' + r.ignored_n + ')'));
+        parts.push(el('p', 'These students have an extension on a single assignment, set up for fewer than ' + r.min_override + ' people. Lighthouse treats that as a one-off, so they are not counted as entitled and nothing is added for them. Change the size in Settings.', [], 'hint'));
         r.ignored.forEach(s => parts.push(el('div', '', [el('div', (s.name || 'Student ' + s.id) + (s.number ? '  ' + s.number : ''), [], 'nm')], 'xr')));
       }
       const lg = await call('ext_log');
       if (lg && lg.entries && lg.entries.length) {
-        parts.push(section('Applied (' + lg.entries.length + ')'));
-        const undoable = lg.entries.filter(e => e.added && ['applied', 'mismatch', 'saved'].includes(e.status));
+        parts.push(section('Changes made by Lighthouse (' + lg.entries.length + ')'), el('p', 'Everything Lighthouse has changed in Canvas, newest first. Undo reverses only that change (taking added students off again, or putting a removed student back) and checks Canvas matches how it was before.', [], 'hint'));
+        const undoable = lg.entries.filter(e => (e.added || e.removed) && ['applied', 'mismatch', 'saved'].includes(e.status));
         if (r.can_write && undoable.length) {
           const uaMsg = el('p', '', [], 'hint');
           const uaAsk = sure('This changes Canvas (' + r.host + '). It goes through ' + undoable.length + ' applied entr' + (undoable.length === 1 ? 'y' : 'ies') + ', newest first, taking out the students each one added (and removing the overrides it created). Each is read back against the state recorded before it. It stops at the first one that does not match.', 'Yes, undo all', async () => {
@@ -1168,16 +1238,16 @@
         }
         lg.entries.forEach(e => {
           const um = el('p', '', [], 'hint');
-          const uask = sure('This changes Canvas (' + r.host + '). It takes the ' + e.added + ' student(s) this apply added out of the override again and reads back that it matches the state before.', 'Yes, undo', async () => {
+          const uask = sure('This changes Canvas (' + r.host + '). ' + (e.removed ? 'It puts the student this removal took off back onto the override' : 'It takes the ' + e.added + ' student(s) this apply added out of the override again') + ' and reads back that it matches the state before.', 'Yes, undo', async () => {
             uask.hide(); um.textContent = 'Undoing\u2026 this takes about a minute.';
             const s = await call('ext_undo', {entry: e.id, confirm: 'undo'});
             if (!s || !s.ok) { um.textContent = (s && s.message) || 'Could not start.'; return; }
             watchJob(um);
           }, 'undo');
           const acts = el('div', '', [], 'acts');
-          if (r.can_write && e.added && ['applied', 'mismatch', 'saved'].includes(e.status)) acts.append(btn('Undo\u2026', () => uask.show(), 'lnk'));
+          if (r.can_write && (e.added || e.removed) && ['applied', 'mismatch', 'saved'].includes(e.status)) acts.append(btn('Undo\u2026', () => uask.show(), 'lnk'));
           parts.push(el('div', '', [el('div', e.title || ('Assignment ' + e.assignment), [], 'nm'),
-            el('div', new Date(e.when * 1000).toLocaleString('en-GB') + ' \u00b7 ' + e.added + ' added \u00b7 ' + e.status, [], 'sb'), acts, um, uask.box], 'xr'));
+            el('div', new Date(e.when * 1000).toLocaleString('en-GB') + ' \u00b7 ' + (e.removed ? e.removed + ' removed' : e.added + ' added') + ' \u00b7 ' + e.status, [], 'sb'), acts, um, uask.box], 'xr'));
         });
       }
       eBody.replaceChildren(...parts);
